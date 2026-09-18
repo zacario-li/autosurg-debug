@@ -1,0 +1,13 @@
+{
+  "worker_key": "compute",
+  "module": "compute",
+  "replica": "",
+  "worker_generation": "",
+  "pid": 1916600,
+  "state": "idle",
+  "request_id": "000007-b762",
+  "action": "stop_test",
+  "status": "ok",
+  "duration_ms": 0.8,
+  "ts": "2026-09-04T15:31:46.718193+00:00"
+}

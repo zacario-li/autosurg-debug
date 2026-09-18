@@ -10,3 +10,9 @@ dist/
 
 # attach harness build output
 .test/
+
+# test fixtures for the log analysis store: `*.log` above would swallow the
+# captured `*_timing.log` files, so re-allow the fixture tree explicitly.
+!test/fixtures/**
+!test/fixtures/log/**
+!test/fixtures/log/**/*.log

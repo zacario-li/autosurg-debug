@@ -1,0 +1,400 @@
+ORCH_CYCLE tracker=85ms stereo=117ms
+PBVS_TOTAL 205ms freeze=1ms init=2ms pipeline=202ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=86ms stereo=123ms
+PBVS_TOTAL 254ms freeze=0ms init=2ms pipeline=251ms post=0ms
+ORCH_CYCLE tracker=85ms stereo=114ms
+PBVS_TOTAL 202ms freeze=0ms init=2ms pipeline=199ms post=0ms
+ORCH_DETECT ikpt=41ms tracker=87ms stereo=122ms
+PBVS_TOTAL 254ms freeze=1ms init=2ms pipeline=250ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=116ms
+PBVS_TOTAL 205ms freeze=1ms init=2ms pipeline=202ms post=0ms
+ORCH_DETECT ikpt=201ms tracker=92ms stereo=3ms
+PBVS_TOTAL 325ms freeze=0ms init=2ms pipeline=322ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=118ms
+PBVS_TOTAL 208ms freeze=0ms init=2ms pipeline=204ms post=0ms
+ORCH_DETECT ikpt=45ms tracker=85ms stereo=115ms
+PBVS_TOTAL 248ms freeze=0ms init=2ms pipeline=245ms post=0ms
+ORCH_CYCLE tracker=89ms stereo=118ms
+PBVS_TOTAL 209ms freeze=0ms init=2ms pipeline=206ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=87ms stereo=116ms
+PBVS_TOTAL 250ms freeze=0ms init=2ms pipeline=247ms post=0ms
+ORCH_CYCLE tracker=90ms stereo=117ms
+PBVS_TOTAL 210ms freeze=0ms init=2ms pipeline=207ms post=0ms
+ORCH_DETECT ikpt=45ms tracker=87ms stereo=116ms
+PBVS_TOTAL 252ms freeze=0ms init=2ms pipeline=249ms post=0ms
+ORCH_CYCLE tracker=87ms stereo=118ms
+PBVS_TOTAL 209ms freeze=1ms init=2ms pipeline=206ms post=0ms
+ORCH_DETECT ikpt=187ms tracker=96ms stereo=3ms
+PBVS_TOTAL 319ms freeze=0ms init=3ms pipeline=315ms post=0ms
+ORCH_CYCLE tracker=88ms stereo=118ms
+PBVS_TOTAL 210ms freeze=0ms init=2ms pipeline=206ms post=0ms
+ORCH_DETECT ikpt=41ms tracker=86ms stereo=117ms
+PBVS_TOTAL 248ms freeze=0ms init=2ms pipeline=245ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=117ms
+PBVS_TOTAL 206ms freeze=0ms init=2ms pipeline=203ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=86ms stereo=123ms
+PBVS_TOTAL 256ms freeze=0ms init=2ms pipeline=253ms post=0ms
+ORCH_CYCLE tracker=88ms stereo=126ms
+PBVS_TOTAL 218ms freeze=1ms init=2ms pipeline=215ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=88ms stereo=124ms
+PBVS_TOTAL 257ms freeze=1ms init=2ms pipeline=254ms post=0ms
+ORCH_CYCLE tracker=89ms stereo=119ms
+PBVS_TOTAL 212ms freeze=1ms init=2ms pipeline=208ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=84ms stereo=126ms
+PBVS_TOTAL 257ms freeze=0ms init=2ms pipeline=254ms post=0ms
+ORCH_CYCLE tracker=199ms stereo=2ms
+PBVS_TOTAL 238ms freeze=0ms init=2ms pipeline=235ms post=0ms
+ORCH_DETECT ikpt=44ms tracker=87ms stereo=119ms
+PBVS_TOTAL 254ms freeze=0ms init=2ms pipeline=250ms post=0ms
+ORCH_CYCLE tracker=85ms stereo=117ms
+PBVS_TOTAL 205ms freeze=1ms init=2ms pipeline=202ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=87ms stereo=118ms
+PBVS_TOTAL 251ms freeze=1ms init=2ms pipeline=248ms post=0ms
+ORCH_CYCLE tracker=85ms stereo=116ms
+PBVS_TOTAL 204ms freeze=1ms init=2ms pipeline=201ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=85ms stereo=117ms
+PBVS_TOTAL 247ms freeze=0ms init=2ms pipeline=244ms post=0ms
+ORCH_CYCLE tracker=89ms stereo=113ms
+PBVS_TOTAL 205ms freeze=0ms init=2ms pipeline=202ms post=0ms
+ORCH_DETECT ikpt=192ms tracker=93ms stereo=4ms
+PBVS_TOTAL 318ms freeze=1ms init=3ms pipeline=314ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=121ms
+PBVS_TOTAL 210ms freeze=0ms init=2ms pipeline=207ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=87ms stereo=130ms
+PBVS_TOTAL 261ms freeze=0ms init=2ms pipeline=259ms post=0ms
+ORCH_CYCLE tracker=87ms stereo=112ms
+PBVS_TOTAL 202ms freeze=0ms init=2ms pipeline=199ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=86ms stereo=124ms
+PBVS_TOTAL 257ms freeze=1ms init=2ms pipeline=254ms post=0ms
+ORCH_CYCLE tracker=87ms stereo=120ms
+PBVS_TOTAL 211ms freeze=1ms init=2ms pipeline=208ms post=0ms
+PBVS_TOTAL 7309ms freeze=1ms init=6975ms pipeline=330ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 210ms freeze=0ms init=1ms pipeline=208ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=2ms pipeline=177ms post=0ms
+PBVS_TOTAL 195ms freeze=0ms init=1ms pipeline=192ms post=0ms
+PBVS_TOTAL 185ms freeze=0ms init=2ms pipeline=182ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 201ms freeze=0ms init=2ms pipeline=199ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 197ms freeze=0ms init=11ms pipeline=185ms post=0ms
+PBVS_TOTAL 204ms freeze=0ms init=2ms pipeline=201ms post=0ms
+PBVS_TOTAL 187ms freeze=0ms init=2ms pipeline=184ms post=0ms
+PBVS_TOTAL 205ms freeze=0ms init=2ms pipeline=202ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=186ms post=0ms
+PBVS_TOTAL 197ms freeze=0ms init=2ms pipeline=195ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=1ms pipeline=190ms post=0ms
+PBVS_TOTAL 215ms freeze=0ms init=2ms pipeline=212ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=196ms post=0ms
+PBVS_TOTAL 209ms freeze=0ms init=2ms pipeline=206ms post=0ms
+PBVS_TOTAL 211ms freeze=0ms init=2ms pipeline=208ms post=0ms
+PBVS_TOTAL 183ms freeze=0ms init=1ms pipeline=181ms post=0ms
+PBVS_TOTAL 184ms freeze=0ms init=1ms pipeline=181ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=1ms pipeline=189ms post=0ms
+PBVS_TOTAL 204ms freeze=0ms init=2ms pipeline=201ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=196ms post=0ms
+PBVS_TOTAL 216ms freeze=0ms init=1ms pipeline=214ms post=0ms
+PBVS_TOTAL 199ms freeze=0ms init=2ms pipeline=196ms post=0ms
+PBVS_TOTAL 201ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 217ms freeze=0ms init=2ms pipeline=214ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=205ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 212ms freeze=0ms init=2ms pipeline=210ms post=0ms
+PBVS_TOTAL 201ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 216ms freeze=0ms init=3ms pipeline=212ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 226ms freeze=0ms init=3ms pipeline=223ms post=0ms
+PBVS_TOTAL 199ms freeze=0ms init=2ms pipeline=197ms post=0ms
+PBVS_TOTAL 212ms freeze=0ms init=2ms pipeline=209ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=193ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=205ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=205ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=186ms post=0ms
+PBVS_TOTAL 205ms freeze=0ms init=2ms pipeline=203ms post=0ms
+PBVS_TOTAL 185ms freeze=0ms init=1ms pipeline=183ms post=0ms
+PBVS_TOTAL 181ms freeze=0ms init=1ms pipeline=179ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=1ms pipeline=189ms post=0ms
+PBVS_TOTAL 173ms freeze=0ms init=1ms pipeline=170ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=193ms post=0ms
+PBVS_TOTAL 176ms freeze=0ms init=1ms pipeline=173ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=1ms pipeline=176ms post=0ms
+PBVS_TOTAL 176ms freeze=0ms init=1ms pipeline=174ms post=0ms
+PBVS_TOTAL 197ms freeze=0ms init=1ms pipeline=195ms post=0ms
+PBVS_TOTAL 174ms freeze=0ms init=2ms pipeline=172ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=1ms pipeline=176ms post=0ms
+PBVS_TOTAL 189ms freeze=0ms init=1ms pipeline=186ms post=0ms
+PBVS_TOTAL 189ms freeze=0ms init=2ms pipeline=186ms post=0ms
+PBVS_TOTAL 170ms freeze=0ms init=2ms pipeline=167ms post=0ms
+PBVS_TOTAL 184ms freeze=0ms init=2ms pipeline=181ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=185ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 181ms freeze=0ms init=2ms pipeline=178ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 182ms freeze=0ms init=2ms pipeline=180ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 181ms freeze=0ms init=1ms pipeline=178ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=1ms pipeline=175ms post=0ms
+PBVS_TOTAL 202ms freeze=0ms init=2ms pipeline=200ms post=0ms
+PBVS_TOTAL 190ms freeze=0ms init=2ms pipeline=187ms post=0ms
+PBVS_TOTAL 215ms freeze=0ms init=2ms pipeline=211ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 197ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 206ms freeze=0ms init=2ms pipeline=203ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=193ms post=0ms
+PBVS_TOTAL 215ms freeze=0ms init=2ms pipeline=213ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 30039ms freeze=0ms init=8ms pipeline=30031ms post=0ms
+PBVS_TOTAL 13176ms freeze=1ms init=6ms pipeline=13169ms post=0ms
+PBVS_TOTAL 424ms freeze=0ms init=3ms pipeline=420ms post=0ms
+PBVS_TOTAL 205ms freeze=0ms init=3ms pipeline=201ms post=0ms
+PBVS_TOTAL 176ms freeze=0ms init=2ms pipeline=173ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 209ms freeze=0ms init=2ms pipeline=206ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=204ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 205ms freeze=0ms init=2ms pipeline=203ms post=0ms
+PBVS_TOTAL 195ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=195ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 189ms freeze=0ms init=2ms pipeline=187ms post=0ms
+PBVS_TOTAL 197ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=195ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 186ms freeze=0ms init=2ms pipeline=184ms post=0ms
+PBVS_TOTAL 190ms freeze=0ms init=2ms pipeline=188ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=193ms post=0ms
+PBVS_TOTAL 189ms freeze=0ms init=2ms pipeline=187ms post=0ms
+PBVS_TOTAL 186ms freeze=0ms init=2ms pipeline=183ms post=0ms
+PBVS_TOTAL 184ms freeze=0ms init=2ms pipeline=182ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 197ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 30042ms freeze=0ms init=5ms pipeline=30036ms post=0ms
+PBVS_TOTAL 6199ms freeze=1ms init=5898ms pipeline=297ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=184ms post=0ms
+PBVS_TOTAL 181ms freeze=0ms init=2ms pipeline=178ms post=0ms
+PBVS_TOTAL 216ms freeze=0ms init=2ms pipeline=213ms post=0ms
+PBVS_TOTAL 173ms freeze=0ms init=2ms pipeline=171ms post=0ms
+PBVS_TOTAL 203ms freeze=0ms init=2ms pipeline=200ms post=0ms
+PBVS_TOTAL 168ms freeze=0ms init=1ms pipeline=166ms post=0ms
+PBVS_TOTAL 174ms freeze=0ms init=1ms pipeline=172ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 168ms freeze=0ms init=1ms pipeline=166ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=1ms pipeline=176ms post=0ms
+PBVS_TOTAL 212ms freeze=0ms init=1ms pipeline=210ms post=0ms
+PBVS_TOTAL 175ms freeze=0ms init=1ms pipeline=173ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=205ms post=0ms
+PBVS_TOTAL 176ms freeze=0ms init=1ms pipeline=173ms post=0ms
+PBVS_TOTAL 199ms freeze=0ms init=1ms pipeline=197ms post=0ms
+PBVS_TOTAL 177ms freeze=0ms init=2ms pipeline=175ms post=0ms
+PBVS_TOTAL 186ms freeze=0ms init=2ms pipeline=183ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 180ms freeze=0ms init=2ms pipeline=178ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=198ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=1ms pipeline=175ms post=0ms
+PBVS_TOTAL 206ms freeze=0ms init=2ms pipeline=203ms post=0ms
+PBVS_TOTAL 180ms freeze=0ms init=2ms pipeline=177ms post=0ms
+PBVS_TOTAL 181ms freeze=0ms init=1ms pipeline=179ms post=0ms
+PBVS_TOTAL 191ms freeze=0ms init=2ms pipeline=188ms post=0ms
+PBVS_TOTAL 222ms freeze=0ms init=2ms pipeline=220ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=2ms pipeline=189ms post=0ms
+PBVS_TOTAL 223ms freeze=0ms init=2ms pipeline=220ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=196ms post=0ms
+PBVS_TOTAL 201ms freeze=0ms init=2ms pipeline=197ms post=0ms
+PBVS_TOTAL 195ms freeze=0ms init=2ms pipeline=193ms post=0ms
+PBVS_TOTAL 227ms freeze=0ms init=2ms pipeline=224ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 199ms freeze=0ms init=2ms pipeline=196ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 223ms freeze=0ms init=2ms pipeline=220ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=197ms post=0ms
+PBVS_TOTAL 214ms freeze=0ms init=2ms pipeline=211ms post=0ms
+PBVS_TOTAL 227ms freeze=0ms init=2ms pipeline=224ms post=0ms
+PBVS_TOTAL 202ms freeze=0ms init=2ms pipeline=199ms post=0ms
+PBVS_TOTAL 200ms freeze=0ms init=2ms pipeline=197ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=196ms post=0ms
+PBVS_TOTAL 231ms freeze=0ms init=2ms pipeline=228ms post=0ms
+PBVS_TOTAL 198ms freeze=0ms init=2ms pipeline=195ms post=0ms
+PBVS_TOTAL 206ms freeze=0ms init=2ms pipeline=204ms post=0ms
+PBVS_TOTAL 203ms freeze=0ms init=2ms pipeline=201ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=194ms post=0ms
+PBVS_TOTAL 232ms freeze=0ms init=2ms pipeline=229ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=193ms post=0ms
+PBVS_TOTAL 221ms freeze=0ms init=2ms pipeline=218ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=186ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=205ms post=0ms
+PBVS_TOTAL 174ms freeze=0ms init=1ms pipeline=171ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=2ms pipeline=205ms post=0ms
+PBVS_TOTAL 172ms freeze=0ms init=1ms pipeline=170ms post=0ms
+PBVS_TOTAL 173ms freeze=0ms init=2ms pipeline=170ms post=0ms
+PBVS_TOTAL 182ms freeze=0ms init=2ms pipeline=180ms post=0ms
+PBVS_TOTAL 212ms freeze=0ms init=2ms pipeline=209ms post=0ms
+PBVS_TOTAL 177ms freeze=0ms init=2ms pipeline=174ms post=0ms
+PBVS_TOTAL 205ms freeze=0ms init=1ms pipeline=202ms post=0ms
+PBVS_TOTAL 174ms freeze=0ms init=2ms pipeline=171ms post=0ms
+PBVS_TOTAL 173ms freeze=0ms init=2ms pipeline=170ms post=0ms
+PBVS_TOTAL 182ms freeze=0ms init=2ms pipeline=180ms post=0ms
+PBVS_TOTAL 177ms freeze=0ms init=2ms pipeline=175ms post=0ms
+PBVS_TOTAL 171ms freeze=0ms init=2ms pipeline=169ms post=0ms
+PBVS_TOTAL 213ms freeze=0ms init=2ms pipeline=211ms post=0ms
+PBVS_TOTAL 173ms freeze=0ms init=2ms pipeline=169ms post=0ms
+PBVS_TOTAL 175ms freeze=0ms init=1ms pipeline=173ms post=0ms
+PBVS_TOTAL 174ms freeze=0ms init=1ms pipeline=171ms post=0ms
+PBVS_TOTAL 203ms freeze=0ms init=1ms pipeline=201ms post=0ms
+PBVS_TOTAL 175ms freeze=0ms init=1ms pipeline=173ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=1ms pipeline=205ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 209ms freeze=0ms init=2ms pipeline=206ms post=0ms
+PBVS_TOTAL 177ms freeze=0ms init=1ms pipeline=175ms post=0ms
+PBVS_TOTAL 173ms freeze=0ms init=1ms pipeline=170ms post=0ms
+PBVS_TOTAL 206ms freeze=0ms init=1ms pipeline=204ms post=0ms
+PBVS_TOTAL 178ms freeze=0ms init=2ms pipeline=175ms post=0ms
+PBVS_TOTAL 219ms freeze=0ms init=2ms pipeline=216ms post=0ms
+PBVS_TOTAL 179ms freeze=0ms init=2ms pipeline=176ms post=0ms
+PBVS_TOTAL 218ms freeze=0ms init=1ms pipeline=215ms post=0ms
+PBVS_TOTAL 180ms freeze=0ms init=2ms pipeline=177ms post=0ms
+PBVS_TOTAL 215ms freeze=0ms init=1ms pipeline=213ms post=0ms
+PBVS_TOTAL 191ms freeze=0ms init=1ms pipeline=189ms post=0ms
+PBVS_TOTAL 225ms freeze=0ms init=2ms pipeline=221ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 220ms freeze=0ms init=2ms pipeline=217ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=185ms post=0ms
+PBVS_TOTAL 190ms freeze=0ms init=2ms pipeline=187ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=1ms pipeline=186ms post=0ms
+PBVS_TOTAL 202ms freeze=0ms init=1ms pipeline=199ms post=0ms
+PBVS_TOTAL 218ms freeze=0ms init=1ms pipeline=216ms post=0ms
+PBVS_TOTAL 194ms freeze=0ms init=2ms pipeline=191ms post=0ms
+PBVS_TOTAL 213ms freeze=0ms init=2ms pipeline=210ms post=0ms
+PBVS_TOTAL 189ms freeze=0ms init=2ms pipeline=186ms post=0ms
+PBVS_TOTAL 190ms freeze=0ms init=1ms pipeline=187ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 195ms freeze=0ms init=1ms pipeline=192ms post=0ms
+PBVS_TOTAL 190ms freeze=0ms init=1ms pipeline=187ms post=0ms
+PBVS_TOTAL 225ms freeze=0ms init=2ms pipeline=223ms post=0ms
+PBVS_TOTAL 193ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 236ms freeze=0ms init=1ms pipeline=233ms post=0ms
+PBVS_TOTAL 191ms freeze=0ms init=2ms pipeline=188ms post=0ms
+PBVS_TOTAL 232ms freeze=0ms init=2ms pipeline=229ms post=0ms
+PBVS_TOTAL 187ms freeze=0ms init=1ms pipeline=185ms post=0ms
+PBVS_TOTAL 227ms freeze=0ms init=2ms pipeline=224ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=2ms pipeline=186ms post=0ms
+PBVS_TOTAL 227ms freeze=0ms init=1ms pipeline=225ms post=0ms
+PBVS_TOTAL 192ms freeze=0ms init=2ms pipeline=190ms post=0ms
+PBVS_TOTAL 188ms freeze=0ms init=1ms pipeline=186ms post=0ms
+PBVS_TOTAL 195ms freeze=0ms init=1ms pipeline=193ms post=0ms
+PBVS_TOTAL 196ms freeze=0ms init=2ms pipeline=192ms post=0ms
+PBVS_TOTAL 6498ms freeze=1ms init=6165ms pipeline=324ms post=0ms
+PBVS_TOTAL 239ms freeze=0ms init=9ms pipeline=228ms post=0ms
+PBVS_TOTAL 209ms freeze=1ms init=8ms pipeline=199ms post=0ms
+PBVS_TOTAL 214ms freeze=0ms init=7ms pipeline=205ms post=0ms
+PBVS_TOTAL 205ms freeze=0ms init=6ms pipeline=197ms post=0ms
+PBVS_TOTAL 223ms freeze=0ms init=9ms pipeline=213ms post=0ms
+PBVS_TOTAL 207ms freeze=0ms init=6ms pipeline=199ms post=0ms
+PBVS_TOTAL 210ms freeze=0ms init=6ms pipeline=202ms post=0ms
+PBVS_TOTAL 206ms freeze=0ms init=7ms pipeline=197ms post=0ms
+ORCH_DETECT ikpt=228ms tracker=1267ms stereo=8ms
+PBVS_TOTAL 1543ms freeze=0ms init=7ms pipeline=1535ms post=0ms
+ORCH_DETECT ikpt=66ms tracker=109ms stereo=124ms
+PBVS_TOTAL 309ms freeze=0ms init=7ms pipeline=300ms post=0ms
+ORCH_CYCLE tracker=93ms stereo=121ms
+PBVS_TOTAL 223ms freeze=0ms init=7ms pipeline=215ms post=0ms
+ORCH_DETECT ikpt=48ms tracker=96ms stereo=123ms
+PBVS_TOTAL 276ms freeze=0ms init=6ms pipeline=268ms post=0ms
+ORCH_CYCLE tracker=91ms stereo=121ms
+PBVS_TOTAL 220ms freeze=0ms init=7ms pipeline=212ms post=0ms
+ORCH_DETECT ikpt=63ms tracker=98ms stereo=125ms
+PBVS_TOTAL 294ms freeze=0ms init=5ms pipeline=287ms post=0ms
+ORCH_CYCLE tracker=88ms stereo=120ms
+PBVS_TOTAL 216ms freeze=0ms init=5ms pipeline=209ms post=0ms
+ORCH_DETECT ikpt=57ms tracker=97ms stereo=122ms
+PBVS_TOTAL 283ms freeze=0ms init=5ms pipeline=277ms post=0ms
+ORCH_CYCLE tracker=98ms stereo=122ms
+PBVS_TOTAL 227ms freeze=0ms init=6ms pipeline=220ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=100ms stereo=109ms
+PBVS_TOTAL 257ms freeze=0ms init=6ms pipeline=250ms post=0ms
+ORCH_CYCLE tracker=92ms stereo=107ms
+PBVS_TOTAL 209ms freeze=0ms init=7ms pipeline=199ms post=0ms
+ORCH_DETECT ikpt=44ms tracker=117ms stereo=120ms
+PBVS_TOTAL 289ms freeze=0ms init=6ms pipeline=281ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=123ms
+PBVS_TOTAL 217ms freeze=0ms init=6ms pipeline=209ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=96ms stereo=119ms
+PBVS_TOTAL 265ms freeze=0ms init=6ms pipeline=258ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=123ms
+PBVS_TOTAL 217ms freeze=0ms init=6ms pipeline=209ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=100ms stereo=127ms
+PBVS_TOTAL 277ms freeze=0ms init=6ms pipeline=270ms post=0ms
+ORCH_CYCLE tracker=89ms stereo=125ms
+PBVS_TOTAL 222ms freeze=0ms init=6ms pipeline=215ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=99ms stereo=120ms
+PBVS_TOTAL 269ms freeze=0ms init=6ms pipeline=262ms post=0ms
+ORCH_CYCLE tracker=88ms stereo=126ms
+PBVS_TOTAL 222ms freeze=0ms init=6ms pipeline=215ms post=0ms
+ORCH_DETECT ikpt=41ms tracker=93ms stereo=119ms
+PBVS_TOTAL 261ms freeze=0ms init=6ms pipeline=253ms post=0ms
+ORCH_CYCLE tracker=90ms stereo=118ms
+PBVS_TOTAL 216ms freeze=0ms init=6ms pipeline=208ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=96ms stereo=122ms
+PBVS_TOTAL 269ms freeze=0ms init=6ms pipeline=261ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=121ms
+PBVS_TOTAL 214ms freeze=0ms init=6ms pipeline=207ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=104ms stereo=121ms
+PBVS_TOTAL 277ms freeze=0ms init=7ms pipeline=268ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=121ms
+PBVS_TOTAL 214ms freeze=0ms init=6ms pipeline=207ms post=0ms
+ORCH_CYCLE tracker=87ms stereo=119ms
+PBVS_TOTAL 258ms freeze=0ms init=7ms pipeline=250ms post=0ms
+ORCH_CYCLE tracker=88ms stereo=119ms
+PBVS_TOTAL 215ms freeze=0ms init=7ms pipeline=207ms post=0ms
+ORCH_DETECT ikpt=43ms tracker=96ms stereo=123ms
+PBVS_TOTAL 270ms freeze=0ms init=6ms pipeline=262ms post=0ms
+ORCH_CYCLE tracker=87ms stereo=128ms
+PBVS_TOTAL 225ms freeze=0ms init=7ms pipeline=216ms post=0ms
+ORCH_DETECT ikpt=41ms tracker=96ms stereo=135ms
+PBVS_TOTAL 282ms freeze=0ms init=7ms pipeline=273ms post=0ms
+ORCH_CYCLE tracker=91ms stereo=125ms
+PBVS_TOTAL 226ms freeze=0ms init=7ms pipeline=217ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=94ms stereo=132ms
+PBVS_TOTAL 277ms freeze=0ms init=6ms pipeline=269ms post=0ms
+ORCH_CYCLE tracker=88ms stereo=119ms
+PBVS_TOTAL 216ms freeze=0ms init=7ms pipeline=208ms post=0ms
+ORCH_DETECT ikpt=44ms tracker=98ms stereo=134ms
+PBVS_TOTAL 286ms freeze=0ms init=8ms pipeline=277ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=119ms
+PBVS_TOTAL 213ms freeze=0ms init=7ms pipeline=206ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=97ms stereo=117ms
+PBVS_TOTAL 264ms freeze=0ms init=6ms pipeline=257ms post=0ms
+ORCH_CYCLE tracker=89ms stereo=138ms
+PBVS_TOTAL 235ms freeze=0ms init=6ms pipeline=228ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=93ms stereo=126ms
+PBVS_TOTAL 269ms freeze=0ms init=6ms pipeline=261ms post=0ms
+ORCH_CYCLE tracker=85ms stereo=120ms
+PBVS_TOTAL 213ms freeze=0ms init=6ms pipeline=205ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=94ms stereo=124ms
+PBVS_TOTAL 269ms freeze=0ms init=7ms pipeline=261ms post=0ms
+ORCH_CYCLE tracker=86ms stereo=116ms
+PBVS_TOTAL 210ms freeze=0ms init=6ms pipeline=202ms post=0ms
+ORCH_DETECT ikpt=42ms tracker=98ms stereo=121ms
+PBVS_TOTAL 270ms freeze=0ms init=7ms pipeline=262ms post=0ms
+ORCH_CYCLE tracker=87ms stereo=131ms
+PBVS_TOTAL 226ms freeze=0ms init=7ms pipeline=219ms post=0ms
+PBVS_TOTAL 7007ms freeze=1ms init=6655ms pipeline=344ms post=0ms
+PBVS_TOTAL 276ms freeze=1ms init=12ms pipeline=263ms post=0ms
+PBVS_TOTAL 221ms freeze=1ms init=8ms pipeline=210ms post=0ms
+PBVS_TOTAL 223ms freeze=0ms init=8ms pipeline=214ms post=0ms
+PBVS_TOTAL 212ms freeze=0ms init=8ms pipeline=203ms post=0ms
+PBVS_TOTAL 237ms freeze=0ms init=10ms pipeline=226ms post=0ms
+PBVS_TOTAL 212ms freeze=0ms init=6ms pipeline=204ms post=0ms
+PBVS_TOTAL 230ms freeze=0ms init=6ms pipeline=222ms post=0ms

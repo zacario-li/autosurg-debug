@@ -1,0 +1,13 @@
+{
+  "worker_key": "ikpt#0",
+  "module": "ikpt",
+  "replica": "ikpt#0",
+  "worker_generation": "1",
+  "pid": 1918252,
+  "state": "idle",
+  "request_id": "000219-bf59",
+  "action": "estimate_tooltip",
+  "status": "success",
+  "duration_ms": 37.17,
+  "ts": "2026-09-04T15:36:07.940738+00:00"
+}

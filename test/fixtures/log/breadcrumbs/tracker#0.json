@@ -1,0 +1,13 @@
+{
+  "worker_key": "tracker#0",
+  "module": "tracker",
+  "replica": "tracker#0",
+  "worker_generation": "1",
+  "pid": 2083688,
+  "state": "idle",
+  "request_id": "000003-1881",
+  "action": "reset_tracking",
+  "status": "success",
+  "duration_ms": 1.33,
+  "ts": "2026-09-05T10:28:28.641464+00:00"
+}

@@ -1,0 +1,13 @@
+{
+  "worker_key": "stereo#0",
+  "module": "stereo",
+  "replica": "stereo#0",
+  "worker_generation": "1",
+  "pid": 2083683,
+  "state": "idle",
+  "request_id": "000026-23a5",
+  "action": "run_point_cloud",
+  "status": "success",
+  "duration_ms": 189.63,
+  "ts": "2026-09-05T10:28:37.857337+00:00"
+}
