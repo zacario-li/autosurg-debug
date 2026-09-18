@@ -7,16 +7,19 @@ AutoSurg Debug 是用于管理和调试 AutoSurg Compute 模块及 Orchestrator 
 ## 功能
 
 - 从 `system/config/modules.yaml` 读取模块清单
-- 在侧边栏显示 Compute、Orchestrator 和基础设施模块
+- 在侧边栏显示 Compute、Orchestrator 和基础设施模块；跑在 LB 后的 Compute 会展开成一副本一行（`stereo#0`），带 pid、worker generation 和最后一次崩溃
 - 显示模块运行状态和 Compute replica 数量
-- 启动、停止和重启模块
-- 绿色 **Hot-Attach**：对已运行 Compute 或 Orchestrator 热插 debugpy，保留进程状态
+- 启动、停止和重启模块；还能给 LB 型 Compute 克隆 / 扩缩 / 单独停掉某个副本
+- 绿色 **Hot-Attach**：对已运行 Compute、副本或 Orchestrator 热插 debugpy，保留进程状态
 - 橙色 **Restart-Attach**：重启 Compute 再附加（会清空 init 状态）
 - 一次附加所有已启用的 Compute 模块
 - 一键调试完整系统，包括主进程中的 Orchestrator 和所有 Compute
 - 一键启动 Orchestrator 调试会话（系统未运行时 launch `main.py`）
-- 自动分配空闲的 debugpy 端口
-- 检查 YAML 语法、重复键、依赖引用和 path preset
+- 自动分配空闲的 debugpy 端口，优先用模块在 `launch.json` 里的约定端口
+- 检查 YAML 语法、重复键、依赖引用和 path preset，然后让框架自己跑一次 `python -m autosurg.runtime.module_registry` 确认配置能加载
+- `AutoSurg: Show Crashes` 直接读运行中系统里的 crash bundle（原因、退出码、OOM、stderr 尾部、最后一个请求），本地没日志目录也能用
+- `AutoSurg: Query Module Logs` 走 ControlPlane 按级别和 `request_id` 过滤结构化日志
+- 崩溃会主动弹通知，通知里已经带上原因和 stderr 最后一行
 - 调试暂停时右键查看 Tensor / Mat 图像，支持切片、伪彩色和像素探针
 - 交互式 3D 点云查看器：`.ply` 文件、`(N, 2..7)` 张量与 Open3D / trimesh 点云，并提供强制点云命令
 - 实时 tail 系统日志流（`AutoSurg: Show System Log Stream`），支持回填、自动重连和 `rid=` 请求链串联
@@ -24,6 +27,8 @@ AutoSurg Debug 是用于管理和调试 AutoSurg Compute 模块及 Orchestrator 
 - WebGL 3D 点云查看：自动识别 `(N, 3..7)` 张量、Open3D / trimesh 点云和 `.ply` 文件，支持轨道旋转、RGB / 强度 / 高度着色和逐点拾取
 
 调试端口优先通过 ControlPlane `start_debug` 热插到已运行的 worker 或 `main.py` 主进程，不需要在 `modules.yaml` 中配置 `AUTOSURG_DEBUG_PORT`。侧边栏 Compute 行有两个调试按钮：绿色插头为 Hot-Attach，橙色循环箭头为 Restart-Attach。Orchestrator 行同样有绿色 Hot-Attach；所有 Orchestrator 共享 `main.py` 进程，因此只会产生一个主进程调试会话。
+
+Hot-Attach / Restart-Attach 地址 Compute 时一定走 ControlPlane 的 compute 命名空间（`--compute stereo`、`--compute stereo#1`），而不是通用的 module 命名空间。这个区分不是洁癖：`start_debug --module <name>` 会先按 orchestrator 解析，所以与某个 orchestrator `display_name` 同名的 Compute 会被插到 `main.py` 里，工具报“成功”，但你在 worker 里的断点永远不挂。现在树里始终发具体旗标，attach harness 也加了专门用例防止回归。
 
 ## 安装
 
@@ -61,13 +66,23 @@ AutoSurg Debug 是用于管理和调试 AutoSurg Compute 模块及 Orchestrator 
 
 也可右键选择 `AutoSurg: Hot-Attach Compute` / `AutoSurg: Restart-Attach Compute`。
 
+### 副本（replica）
+
+Compute 跑在 LB 后面时，它的行会展开成一副本一行，带 pid、generation 和是否崩过。复本行的 Hot-Attach 发的是 `--compute stereo#1`；但 `start_debug` 这个 RPC 是经服务级 LB 投递的，落在哪个副本取决于谁空闲，所以多副本时要么先缩到 1 个副本，要么克隆一个专用副本：
+
+- **克隆副本**：在 LB 背后面多拉一个副本，这是得到一个“只有我的请求会打进去”的进程的最省事做法。
+- **调整副本数**：设定期望数量，上限是模块的 `max_replicas`。
+- **停掉这个副本**：只动它，不碰兄弟副本。
+
+Restart-Attach 会索要一个可预测的端口：模块自己声明了 `env.AUTOSURG_DEBUG_PORT` 就用它，否则用 `autosurg/infra/debugpy_runtime.py` 里的约定端口（`qwenhl` 5678、`ll` 5679、`tracker` 5680、`ikpt` 5681、`stereo` 5682、`calib` 5683、orchestrator 5684，第 *n* 个副本是基盘 + *n*）。这样手写 `launch.json` 附加和点树里按钮会落在同一个端点上。把 `autosurg.preferConventionalDebugPorts` 设为 `false` 则始终从 `autosurg.debugPortBase` 往上扫。
+
 ## 不拉整个系统调单个 Compute
 
-上面的入口全部需要 `main.py`，因为它们插的是 supervisor 已经管着的 worker。只想快速改 `compute/compute_<module>.py`（不用 Gateway、Orchestrator、Ingress、相机）时，用 Compute 行上的第三个按钮：
+上面的入口全部需要 `main.py`，因为它们插的是 supervisor 已经管着的 worker。只想快速改 `<compute_package>/compute_<module>.py`（不用 Gateway、Orchestrator、Ingress、相机）时，用 Compute 行上的第三个按钮：
 
 `AutoSurg: Dummy-Attach Compute（独立灌帧调试）`
 
-它自己用 debugpy 拉起 `workers/run_compute_worker.py`，并把 standalone 启动**不会**自动做的部分补齐：
+它自己用 debugpy 拉起 `autosurg/workers/run_compute_worker.py`（ADR-0005 之前的 `workers/` 布局仍然兼容，一个 VSIX 两边都能用），并把 standalone 启动**不会**自动做的部分补齐：
 
 - **解释器**：取 `modules.yaml` 里该模块自己的 `python:` / `conda_env:`（`${MAIN_PYTHON}` 或解析不到的 conda 环境会降级为手动选）。
 - **`env:` 块**：原样注入（`LL_MODEL_PATH`、`CUDA_VISIBLE_DEVICES` 等）。standalone 不会下发这些，所以手工起的 worker 通常死在 `on_setup` 里。
@@ -198,7 +213,15 @@ Orchestrator 与 Supervisor 运行在同一个 `main.py` 进程中。对任意�
 
 `AutoSurg: Validate Configuration`
 
-检查结果会显示在编辑器 Problems 面板中。
+检查结果会显示在 Problems 面板里。两个检查器各自发言：插件自己的 YAML 检查（语法、重复键、依赖引用、path preset，能定位到列），以及框架自己的校验器 `python -m autosurg.runtime.module_registry --config <path>`（用 `autosurg.controlPython` 跑）。后者才是让插件跟上当前 schema 的关键：字段名白名单、`workspace:` 包名、`shared_memory:` 类型、副本与 `load_balance` 组合、orchestrator 的 `requires` 接线、端口冲突都是 registry 的规则，在 TypeScript 里抄一份只会让插件在 schema 加字段后的那一周继续说“合法”。那个解释器 import 不了 `autosurg` 时降级成 Information 提示，而不是误报绿灯；可用 `autosurg.validateWithFramework` 关掉。
+
+## 崩溃现场怎么看
+
+`AutoSurg: Show Crashes` 列出运行中 supervisor 记录的 crash bundle，选中后打开成一份可读文档：原因、退出码 / 信号、OOM 标记、auto-restart 状态、崩之前在服哪个请求、stderr 尾部，后面跟原始 bundle。查询走 ControlPlane，所以 `system/log/` 在 GPU 机上、本地没挂载时照样能用。`stderr_path` 本地可读时会直接帮你打开，否则把路径复制出来方便 `scp`。
+
+同样的信息也会主动送上门：`module:crashed` 会发到系统 event bus，插件收到后弹通知，内容含原因、退出码、OOM 和 stderr 最后一行，带 **Open Crash Bundle** / **Show Module Logs** / **Copy Summary** 三个按钮。所以你在改其他文件时 worker 挂了，会当场知道，而不是等下一个请求超时才发现。
+
+`AutoSurg: Query Module Logs` 是不依赖本地日志目录的 grep：按级别和可选 `request_id` 过滤结构化事件日志（在复例行上就只看该副本），结果以文档打开。崩溃后你需要的正是这种“看还活着的进程在崩溃前后做了什么”的能力，而不是一个 terminal 历史缓存。
 
 ## 插件设置
 
@@ -207,6 +230,10 @@ Orchestrator 与 Supervisor 运行在同一个 `main.py` 进程中。对任意�
 - `autosurg.controlPython`：运行 ControlPlane 客户端的 Python，默认 `python3`
 - `autosurg.diagnosticsFolder`：`attach-attempts.jsonl` 的存放目录；留空表示扩展的全局存储目录
 - `autosurg.debugPortBase`：自动寻找调试端口的起始值，默认 `5678`
+- `autosurg.preferConventionalDebugPorts`：Restart-Attach 优先索要模块自己的 `AUTOSURG_DEBUG_PORT`，其次用约定的 `launch.json` 端口（第 *n* 副本 = 基盘 + *n*），而不是从 `autosurg.debugPortBase` 拿第一个空闲端口；默认开
+- `autosurg.validateWithFramework`：配置校验时跑框架自己的 `module_registry` 校验器，默认开
+- `autosurg.webuiPort`：日志流和副本操作用的 WebUI 端口，`0` 表示 ControlPlane 端口减 8（`5552`）
+- `autosurg.logDir`：日志分析面板的目录。留空时先跟框架自己的变量走（`AUTOSURG_LOG_DIR`，再是 `<AUTOSURG_WORKSPACE>/log`），最后才按 modules.yaml 同级的 `<system>/log` 推导——启动时已经设了这两个变量的场景就不需要再填这里；面板状态条会写出最终用的哪一个
 - `autosurg.dummyNFrames`：每个 dummy 段前面多少槽灌帧，默认 `8`；它不决定段的体积，capacity 与 max_data_size 直接照抄 modules.yaml
 - `autosurg.dummyFrameSource`：默认灌帧来源（`random`、`random:WxH[:mono]`，或图片/视频路径）；留空等于裸 `random`，也就是生产尺寸的噪声帧。槽位上限完全由 modules.yaml 决定，不由插件决定
 - `autosurg.dummyShmKeys`：不按 `depends_on` 推导，直接指定要灌哪些 key
@@ -243,6 +270,14 @@ Hot-Attach 不会悄悄重启任何东西：注入失败时会停下并告诉你
 每个失败提示都带 **复制诊断信息** 按钮（也可用命令 `AutoSurg: Copy Attach Diagnostics`，或模块视图标题上的报告图标）。内容包含插件/VS Code 版本、ControlPlane 地址、当前调试会话、已保留端口，以及最近若干次挂载尝试与原始回复——把它粘给别人，比复述“我点了哪几个按钮”有用得多。每次尝试也会追加写入 `attach-attempts.jsonl`（扩展全局存储目录）；把 `autosurg.diagnosticsFolder` 指向共享目录即可集中收集。
 
 只有你主动选择 **Restart-Attach** 时才会重启模块（进程内状态会清空）。如果你希望它自动重启，那是一个需要明说的选择：自动重启会掩盖“到底是不是 debugpy 注入本身坏了”。
+
+### 热插报成功，但 worker 里的断点就是不挂
+
+先看会话附到的到底是哪个进程：监听在 `main.py` 里就说明名字被当 orchestrator 解析了。树里现在用 `--compute` 地址 Compute，所以只剩两种情况会重现：手工用 `--module` 附加，或者两个窗口同时附。多副本时一个 RPC 只会打到其中一份——先缩到单副本，或者克隆一个只给你自己调。
+
+### Debug Full System 报“已有实例在跑”
+
+能读到运行目录（`/tmp/autosurg/<pid>/instance.json`）时，提示会把那个实例写清楚：pid、工作区、配置路径。这才能区分“同事的会话”和“自己残留的孤儿进程”，**Copy Instance Info** 会把同样的内容复制到剪贴板。确实要开第二个实例时用 `AUTOSURG_ALLOW_CONCURRENT_INSTANCE=1` 绕过守卫。
 
 ## 作者
 

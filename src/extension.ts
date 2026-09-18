@@ -1,5 +1,6 @@
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as net from "node:net";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -7,12 +8,14 @@ import { LineCounter, parseDocument } from "yaml";
 import { registerTensorView } from "./tensorView";
 import { registerPlyView } from "./plyView";
 import { LogStreamPanel } from "./logStream";
-import { EventTimeline } from "./eventTimeline";
+import { EventTimeline, type SystemEvent } from "./eventTimeline";
 import { DummyDebugSessions } from "./dummyDebug";
 import { MonitorPanel } from "./monitorPanel";
+import { createLogAnalysisPanel } from "./logAnalysis";
 import {
   hotAttach,
   pollUntilReady,
+  type ControlTargetKind,
   type HotAttachOutcome,
 } from "./attachCore";
 import {
@@ -36,12 +39,29 @@ interface ModuleConfig extends JsonMap {
   depends_on?: string[];
   env?: Record<string, string>;
   client_port?: number;
+  /** Compute source override (ADR-0005 workspaces). */
+  module_path?: string;
+  load_balance?: string;
+  replicas?: number;
+  max_replicas?: number;
+  auto_restart?: boolean;
+  stop_timeout?: number;
 }
 
 interface AutoSurgConfig {
   modules: Record<string, ModuleConfig>;
   orchestrators: Record<string, JsonMap>;
   pathPresets: Record<string, string[]>;
+}
+
+/** One entry of `list`'s `replicas[]` (supervisor `_compute_replica_status_list`). */
+interface ReplicaItem {
+  name: string;
+  index: number;
+  alive?: boolean;
+  pid?: number | null;
+  generation?: number | null;
+  last_crash_id?: string | null;
 }
 
 interface RuntimeItem {
@@ -54,6 +74,16 @@ interface RuntimeItem {
   restartable?: boolean;
   ready?: boolean;
   replica_count?: number;
+  /** Orchestrators only: the name shown in the WebUI / service route table. */
+  display_name?: string;
+  service?: string;
+  /** ``tcp://`` / ``ipc://`` front address of a compute or gateway. */
+  addr?: string;
+  auto_restart?: boolean;
+  replicas?: ReplicaItem[];
+  max_replicas?: number;
+  load_balance?: string;
+  scalable?: boolean;
 }
 
 interface ControlOptions {
@@ -62,9 +92,25 @@ interface ControlOptions {
   timeoutMs?: number;
   debugPort?: number;
   debugHost?: string;
+  /** Routes the name through --compute / --orchestrator / --module. */
+  targetKind?: ControlTargetKind;
+  replica?: string;
+  tail?: number;
+  level?: string;
+  requestId?: string;
+  limit?: number;
+  crashId?: string;
+  /** ``scale`` replica count (webui REST path, kept here for symmetry). */
+  replicas?: number;
 }
 
-type NodeKind = "category" | "module" | "compute" | "orchestrator";
+type NodeKind =
+  | "category"
+  | "module"
+  | "compute"
+  | "orchestrator"
+  /** One LB replica (`stereo#0`); only exists while the service is listed. */
+  | "replica";
 
 class AutoSurgNode extends vscode.TreeItem {
   baseDescription = "";
@@ -74,16 +120,58 @@ class AutoSurgNode extends vscode.TreeItem {
     readonly config?: ModuleConfig | JsonMap,
     readonly runtime?: RuntimeItem,
     readonly children: AutoSurgNode[] = [],
+    readonly replica?: ReplicaItem,
+    /** YAML module a replica belongs to (`stereo#1` -> `stereo`). */
+    readonly service?: string,
   ) {
     super(
       name,
-      nodeKind === "category"
+      nodeKind === "category" ||
+        (nodeKind === "compute" && (runtime?.replicas?.length ?? 0) > 0)
         ? vscode.TreeItemCollapsibleState.Expanded
         : vscode.TreeItemCollapsibleState.None,
     );
 
     if (nodeKind === "category") {
       this.contextValue = "autosurg.category";
+      return;
+    }
+
+    if (nodeKind === "replica") {
+      // Replica rows carry their own menu (attach / logs / stop) and are never
+      // lifecycle targets in their own right, so `restartable` is not consulted.
+      this.contextValue = "autosurg.replica";
+      const alive = replica?.alive === true;
+      this.iconPath = new vscode.ThemeIcon(
+        alive ? "debug-start" : "circle-outline",
+        alive ? new vscode.ThemeColor("testing.iconPassed") : undefined,
+      );
+      const details = [alive ? `pid ${replica?.pid ?? "?"}` : "stopped"];
+      if (replica?.generation !== undefined && replica.generation !== null) {
+        details.push(`gen ${replica.generation}`);
+      }
+      if (replica?.last_crash_id) {
+        details.push("crashed");
+      }
+      this.baseDescription = details.join(" · ");
+      this.description = this.baseDescription;
+      const tooltip = new vscode.MarkdownString();
+      tooltip.appendMarkdown(`**${name}**\n\n`);
+      tooltip.appendMarkdown(`Service: \`${service ?? "-"}\`\n\n`);
+      if (replica?.pid) {
+        tooltip.appendMarkdown(`PID: \`${replica.pid}\`\n\n`);
+      }
+      if (replica?.last_crash_id) {
+        // `Show Crashes` resolves the id, so the row is a jumping-off point
+        // rather than a dead end.
+        tooltip.appendMarkdown(
+          `Last crash: \`${replica.last_crash_id}\` — run **AutoSurg: Show Crashes** for the bundle.\n\n`,
+        );
+      }
+      tooltip.appendMarkdown(
+        "Hot-attach goes through the service LB, so it lands on an idle replica.\n",
+      );
+      this.tooltip = tooltip;
       return;
     }
 
@@ -102,8 +190,25 @@ class AutoSurgNode extends vscode.TreeItem {
     } else {
       details.push(isRunning ? "running" : "stopped");
     }
-    if (nodeKind === "compute" && runtime?.replica_count !== undefined) {
-      details.push(`${runtime.replica_count} replica`);
+    if (nodeKind === "compute") {
+      // `2/3` reads as "two alive out of three desired", which is what the
+      // LB actually reports; a crashed replica stays listed on purpose.
+      const alive =
+        runtime?.replicas?.filter((entry) => entry.alive).length ??
+        runtime?.replica_count;
+      if (alive !== undefined) {
+        details.push(
+          runtime?.max_replicas && runtime.max_replicas > 1
+            ? `${alive}/${runtime.max_replicas} replicas`
+            : `${alive} replica${alive === 1 ? "" : "s"}`,
+        );
+      }
+      if (runtime?.load_balance && runtime.load_balance !== "none") {
+        details.push(runtime.load_balance);
+      }
+      if (runtime?.auto_restart) {
+        details.push("auto-restart");
+      }
     }
     if (!isRestartable) {
       details.push("not restartable");
@@ -132,8 +237,29 @@ function buildTooltip(
   if (config && "path_preset" in config && config.path_preset) {
     tooltip.appendMarkdown(`Path preset: \`${String(config.path_preset)}\`\n\n`);
   }
+  const debugPort =
+    config && "env" in config
+      ? (config as ModuleConfig).env?.AUTOSURG_DEBUG_PORT
+      : undefined;
+  if (debugPort) {
+    tooltip.appendMarkdown(`Debug port: \`${debugPort}\`\n\n`);
+  }
   if (runtime) {
     tooltip.appendMarkdown(`Runtime: \`${runtime.running ? "running" : "stopped"}\``);
+    if (runtime.addr && runtime.addr !== "-") {
+      tooltip.appendMarkdown(` · address \`${runtime.addr}\``);
+    }
+    tooltip.appendMarkdown("\n\n");
+  }
+  if (runtime?.display_name && runtime.display_name !== name) {
+    tooltip.appendMarkdown(`Service: \`${runtime.display_name}\`\n\n`);
+  }
+  for (const replica of runtime?.replicas ?? []) {
+    tooltip.appendMarkdown(
+      `- \`${replica.name}\`: ${replica.alive ? `pid ${replica.pid ?? "?"}` : "stopped"}${
+        replica.last_crash_id ? ` (last crash \`${replica.last_crash_id}\`)` : ""
+      }\n`,
+    );
   }
   return tooltip;
 }
@@ -188,6 +314,22 @@ class AutoSurgTreeProvider implements vscode.TreeDataProvider<AutoSurgNode> {
   getChildren(element?: AutoSurgNode): AutoSurgNode[] {
     if (element?.nodeKind === "category") {
       return element.children;
+    }
+    if (element?.nodeKind === "compute") {
+      // Replica rows come from the ControlPlane, not the yaml: the desired
+      // count and the live count disagree all the time after a crash.
+      return (element.runtime?.replicas ?? []).map(
+        (replica) =>
+          new AutoSurgNode(
+            "replica",
+            replica.name,
+            element.config,
+            element.runtime,
+            [],
+            replica,
+            element.name,
+          ),
+      );
     }
     if (element) {
       return [];
@@ -336,7 +478,19 @@ class ControlClient {
       "--json",
     ];
     if (module) {
-      args.push("--module", module);
+      // The flag *is* the routing decision: --compute resolves a worker (or a
+      // replica key such as stereo#0), --orchestrator an in-process
+      // orchestrator, --module a gateway/ingress. Sending a compute name as
+      // --module can silently reach main.py instead (name collision with an
+      // orchestrator display_name), which the ControlPlane reports as success.
+      args.push(
+        options?.targetKind === "compute"
+          ? "--compute"
+          : options?.targetKind === "orchestrator"
+            ? "--orchestrator"
+            : "--module",
+        module,
+      );
     }
     if (options?.force) {
       args.push("--force");
@@ -346,6 +500,24 @@ class ControlClient {
     }
     if (options?.debugHost) {
       args.push("--debug-host", options.debugHost);
+    }
+    if (options?.replica) {
+      args.push("--replica", options.replica);
+    }
+    if (options?.tail !== undefined) {
+      args.push("--tail", String(options.tail));
+    }
+    if (options?.level) {
+      args.push("--level", options.level);
+    }
+    if (options?.requestId) {
+      args.push("--request-id", options.requestId);
+    }
+    if (options?.limit !== undefined) {
+      args.push("--limit", String(options.limit));
+    }
+    if (options?.crashId) {
+      args.push("--crash-id", options.crashId);
     }
     for (const [key, value] of Object.entries(options?.env ?? {})) {
       args.push("--env", `${key}=${value}`);
@@ -361,7 +533,11 @@ class ConfigurationDiagnostics {
   private readonly collection =
     vscode.languages.createDiagnosticCollection("autosurg");
 
-  constructor(private readonly configPath: string) {}
+  constructor(
+    private readonly configPath: string,
+    /** ``system/`` dir: the framework validator runs with this as cwd. */
+    private readonly systemDir: string,
+  ) {}
 
   dispose(): void {
     this.collection.dispose();
@@ -410,6 +586,15 @@ class ConfigurationDiagnostics {
     if (document.errors.length === 0) {
       const raw = (document.toJS() ?? {}) as JsonMap;
       addSemanticDiagnostics(raw, diagnostics);
+      // The framework's own validator runs last: it owns the schema, so its
+      // verdict beats anything this extension could hard-code about field names,
+      // and it degrades to an Information note when it cannot run at all.
+      diagnostics.push(
+        ...dropDuplicates(
+          diagnostics,
+          await runFrameworkValidator(this.configPath, this.systemDir, text),
+        ),
+      );
     }
 
     this.collection.set(uri, diagnostics);
@@ -468,6 +653,190 @@ function addSemanticDiagnostics(
       );
     }
   }
+}
+
+/**
+ * Run the framework's config validator
+ * (``python -m autosurg.runtime.module_registry --config <path>``).
+ *
+ * Why not just keep the checks above: the registry validates the field-name
+ * allowlists, ``workspace:`` packages, shared_memory shapes, replica and
+ * load-balance combinations, orchestrator ``requires`` wiring and external port
+ * clashes. Mirroring that in TypeScript means the extension keeps saying
+ * "configuration is valid" the week the schema grows a field, which is worse
+ * than saying nothing. A missing interpreter or missing dependency is reported
+ * as Information - an environment fact, not a config error.
+ */
+async function runFrameworkValidator(
+  configPath: string,
+  systemDir: string,
+  text: string,
+): Promise<vscode.Diagnostic[]> {
+  const settings = vscode.workspace.getConfiguration("autosurg");
+  if (!settings.get<boolean>("validateWithFramework", true)) {
+    return [];
+  }
+  const python = settings.get<string>("controlPython", "python3");
+  return new Promise((resolve) => {
+    let child: childProcess.ChildProcessWithoutNullStreams;
+    try {
+      child = childProcess.spawn(
+        python,
+        ["-m", "autosurg.runtime.module_registry", "--config", configPath, "-q"],
+        {
+          cwd: systemDir,
+          env: {
+            ...process.env,
+            AUTOSURG_MODULES_CONFIG: configPath,
+            PYTHONPATH: [systemDir, process.env.PYTHONPATH ?? ""]
+              .filter(Boolean)
+              .join(path.delimiter),
+          },
+        },
+      );
+    } catch (error) {
+      resolve([validatorNote(`AutoSurg validator could not start: ${String(error)}`)]);
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (data) => {
+      stdout += String(data);
+    });
+    child.stderr.on("data", (data) => {
+      stderr += String(data);
+    });
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve([validatorNote("AutoSurg validator timed out; local checks only.")]);
+    }, 20000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve([
+        validatorNote(
+          `AutoSurg validator did not run (${String(error)}); set autosurg.controlPython to the interpreter main.py uses.`,
+        ),
+      ]);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve([]);
+        return;
+      }
+      if (code === 1) {
+        resolve(parseValidatorReport(text, stderr));
+        return;
+      }
+      const detail = (stderr || stdout)
+        .trim()
+        .split("\n")
+        .filter((line) => line.trim())
+        .slice(-1)[0];
+      resolve([
+        validatorNote(
+          `AutoSurg validator could not read the config${detail ? `: ${detail}` : ""}. Local checks only.`,
+        ),
+      ]);
+    });
+  });
+}
+
+function validatorNote(message: string): vscode.Diagnostic {
+  const diagnostic = new vscode.Diagnostic(
+    new vscode.Range(0, 0, 0, 1),
+    message,
+    vscode.DiagnosticSeverity.Information,
+  );
+  diagnostic.source = "autosurg validator";
+  return diagnostic;
+}
+
+/**
+ * Turn the validator's ``  - <message>`` lines into diagnostics. The report
+ * carries no line numbers, so each message is anchored to the yaml line that
+ * defines a name it quotes - which is the line the user has to edit anyway.
+ */
+function parseValidatorReport(
+  text: string,
+  stderr: string,
+): vscode.Diagnostic[] {
+  const lines = text.split("\n");
+  const diagnostics: vscode.Diagnostic[] = [];
+  for (const raw of stderr.split("\n")) {
+    const message = raw.trim().replace(/^-\s*/, "");
+    if (!message || message.startsWith("CONFIG ")) {
+      continue;
+    }
+    const diagnostic = new vscode.Diagnostic(
+      anchorValidatorMessage(lines, message),
+      `modules.yaml: ${message}`,
+      vscode.DiagnosticSeverity.Error,
+    );
+    diagnostic.source = "autosurg validator";
+    diagnostics.push(diagnostic);
+  }
+  if (diagnostics.length === 0 && stderr.trim()) {
+    diagnostics.push(
+      new vscode.Diagnostic(
+        new vscode.Range(0, 0, 0, 1),
+        `modules.yaml is invalid: ${stderr
+          .trim()
+          .split("\n")
+          .slice(0, 4)
+          .join(" | ")}`,
+        vscode.DiagnosticSeverity.Error,
+      ),
+    );
+  }
+  return diagnostics;
+}
+
+function anchorValidatorMessage(
+  lines: string[],
+  message: string,
+): vscode.Range {
+  const escape = (value: string) =>
+    value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const names = [...message.matchAll(/['"]([^'"]+)['"]/g)].map(
+    (match) => match[1],
+  );
+  for (const name of names) {
+    const asKey = lines.findIndex((line) =>
+      new RegExp(`^\\s*${escape(name)}\\s*:`).test(line),
+    );
+    if (asKey >= 0) {
+      return new vscode.Range(asKey, 0, asKey, lines[asKey].length || 1);
+    }
+  }
+  for (const name of names) {
+    const anywhere = lines.findIndex((line) => line.includes(name));
+    if (anywhere >= 0) {
+      return new vscode.Range(anywhere, 0, anywhere, lines[anywhere].length || 1);
+    }
+  }
+  return new vscode.Range(0, 0, 0, 1);
+}
+
+/** The registry repeats the depends_on / kind findings the local pass anchors. */
+function dropDuplicates(
+  existing: vscode.Diagnostic[],
+  incoming: vscode.Diagnostic[],
+): vscode.Diagnostic[] {
+  const seen = new Set(
+    existing.map((diagnostic) => normalizeMessage(diagnostic.message)),
+  );
+  return incoming.filter(
+    (diagnostic) => !seen.has(normalizeMessage(diagnostic.message)),
+  );
+}
+
+function normalizeMessage(message: string): string {
+  return message
+    .toLowerCase()
+    .replace(/^modules\.yaml:\s*/, "")
+    .replace(/[^a-z0-9_]+/g, " ")
+    .trim();
 }
 
 type ComputeDebugMode = "hot" | "restart";
@@ -572,6 +941,16 @@ async function debugTarget(
     return launched;
   }
 
+  if (target.nodeKind === "replica") {
+    if (mode === "restart") {
+      void vscode.window.showErrorMessage(
+        "Restart-Attach targets a Compute module; use it on the parent row to restart every replica.",
+      );
+      return false;
+    }
+    return await hotAttachTarget(target, provider, control);
+  }
+
   if (target.nodeKind !== "compute") {
     return true;
   }
@@ -598,6 +977,13 @@ async function hotAttachTarget(
   control: ControlClient,
 ): Promise<boolean> {
   const isOrchestrator = target.nodeKind === "orchestrator";
+  // A replica row addresses `stereo#1`; the ControlPlane resolves the service
+  // and routes the RPC through the service LB, so "which replica" is best
+  // effort unless the service runs a single replica. Saying so beats a silent
+  // breakpoint in the sibling process.
+  const module =
+    target.nodeKind === "replica" ? target.replica?.name ?? target.name : target.name;
+  const kind: ControlTargetKind = isOrchestrator ? "orchestrator" : "compute";
   if (isOrchestrator && isMainProcessAttached()) {
     void vscode.window.showInformationMessage(
       "The orchestrator process is already attached. All orchestrators share main.py, so breakpoints in any of them will hit this session.",
@@ -607,11 +993,11 @@ async function hotAttachTarget(
 
   const outcome = await hotAttach(
     control,
-    { module: target.name, isOrchestrator },
+    { module, isOrchestrator, kind },
     {
       attach: (host, port) =>
         attachComputeDebugger(
-          isOrchestrator ? "orchestrator" : target.name,
+          isOrchestrator ? "orchestrator" : module,
           host,
           port,
         ),
@@ -622,7 +1008,7 @@ async function hotAttachTarget(
             title: `Waiting for ${module} to finish restarting`,
             cancellable: false,
           },
-          () => pollUntilReady(control, module, timeoutMs),
+          () => pollUntilReady(control, module, timeoutMs, undefined, undefined, kind),
         );
         if (!ready) {
           throw new Error(`Timed out waiting for ${module} to become ready`);
@@ -648,11 +1034,55 @@ async function hotAttachTarget(
     : "process state kept";
   void vscode.window.showInformationMessage(
     outcome.kind === "already-listening"
-      ? `AutoSurg attached to ${target.name} on ${outcome.host}:${outcome.port} (already listening).`
-      : `AutoSurg hot-attached to ${target.name} on ${outcome.host}:${outcome.port} (${kept}).`,
+      ? `AutoSurg attached to ${module} on ${outcome.host}:${outcome.port} (already listening).`
+      : `AutoSurg hot-attached to ${module} on ${outcome.host}:${outcome.port} (${kept}).`,
   );
   setTimeout(() => void provider.refresh(), 1000);
   return true;
+}
+
+/**
+ * Mirror of `CONVENTIONAL_DEBUG_PORTS` in `autosurg/infra/debugpy_runtime.py`
+ * (and `.vscode/launch.json`). Restart-Attach asks the supervisor to bind that
+ * exact port, so an attach configured by hand and one started from the tree land
+ * on the same endpoint; replica `n` of a service uses base+n, matching the
+ * `conventional_debug_port(name, replica_index)` helper on the system side.
+ */
+const CONVENTIONAL_DEBUG_PORTS: Record<string, number> = {
+  qwenhl: 5678,
+  ll: 5679,
+  tracker: 5680,
+  ikpt: 5681,
+  stereo: 5682,
+  calib: 5683,
+  // Every orchestrator shares main.py, so one listener covers them all.
+  orchestrator: 5684,
+};
+
+/**
+ * Debug port to ask the supervisor for: the module's own `env:
+ * AUTOSURG_DEBUG_PORT` wins (that is what its launch.json entry expects), then
+ * the conventional port, then the configured base. `findAvailablePort` walks
+ * forward when the preferred port is busy, so this never fails on a clash - it
+ * just reports a different endpoint in the result message.
+ */
+async function pickDebugPort(
+  target: AutoSurgNode,
+  replicaIndex = 0,
+): Promise<number> {
+  const settings = vscode.workspace.getConfiguration("autosurg");
+  const declared = Number(
+    (target.config as ModuleConfig | undefined)?.env?.AUTOSURG_DEBUG_PORT,
+  );
+  const conventional = CONVENTIONAL_DEBUG_PORTS[target.name];
+  const preferred =
+    Number.isInteger(declared) && declared > 0
+      ? declared
+      : settings.get<boolean>("preferConventionalDebugPorts", true) &&
+          conventional !== undefined
+        ? conventional + replicaIndex
+        : settings.get<number>("debugPortBase", 5678);
+  return findAvailablePort(preferred);
 }
 
 async function restartAttachCompute(
@@ -661,7 +1091,9 @@ async function restartAttachCompute(
   control: ControlClient,
 ): Promise<boolean> {
   const startedAt = Date.now();
-  const liveStatus = await control.request("status", target.name);
+  const liveStatus = await control.request("status", target.name, {
+    targetKind: "compute",
+  });
   const isRunning =
     liveStatus.alive === true || liveStatus.restarting === true;
   // Port allocation has to live inside the guarded region: it can fail, and a
@@ -669,11 +1101,7 @@ async function restartAttachCompute(
   // instead of a journalled, attributed failure.
   let port: number;
   try {
-    port = await findAvailablePort(
-      vscode.workspace
-        .getConfiguration("autosurg")
-        .get<number>("debugPortBase", 5678),
-    );
+    port = await pickDebugPort(target);
     reservedDebugPorts.add(port);
   } catch (error) {
     const failure = classifyControlError(error);
@@ -687,6 +1115,7 @@ async function restartAttachCompute(
     const result = await control.request(action, target.name, {
       force: true,
       timeoutMs: 70000,
+      targetKind: "compute",
       env: {
         AUTOSURG_DEBUG_PORT: String(port),
       },
@@ -706,7 +1135,7 @@ async function restartAttachCompute(
         title: `Waiting for ${target.name} to become ready`,
         cancellable: false,
       },
-      () => waitForModuleReady(control, target.name, 70_000),
+      () => waitForModuleReady(control, target.name, 70_000, "compute"),
     );
 
     await attachComputeDebugger(target.name, "localhost", port);
@@ -1048,6 +1477,54 @@ async function debugAllComputes(
   );
 }
 
+/**
+ * Name the AutoSurg instance that already owns the endpoints, from the
+ * `instance.json` SystemSupervisor writes into its runtime directory
+ * (`/tmp/autosurg/<pid>/`). "main.py is already running" is otherwise a dead
+ * end: the user cannot tell a colleague's session from their own orphan, and
+ * the orphan is the case where `pkill -f main.py` is the right answer.
+ *
+ * Empty when main.py runs on another host (the usual setup) - the caller then
+ * keeps the generic advice rather than inventing an instance.
+ */
+function describeRunningInstances(): string[] {
+  const base = process.env.AUTOSURG_RUNTIME_DIR
+    ? path.dirname(path.resolve(process.env.AUTOSURG_RUNTIME_DIR))
+    : "/tmp/autosurg";
+  const found: string[] = [];
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(base);
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) {
+      continue;
+    }
+    const pid = Number(entry);
+    try {
+      process.kill(pid, 0); // signal 0 only checks existence
+    } catch {
+      continue; // dead pid directory: it holds no ports
+    }
+    let info: JsonMap = {};
+    try {
+      info = JSON.parse(
+        fs.readFileSync(path.join(base, entry, "instance.json"), "utf8"),
+      ) as JsonMap;
+    } catch {
+      // No bundle from an older system; the pid is still worth reporting.
+    }
+    found.push(
+      `pid ${pid}${info.workspace ? ` in ${String(info.workspace)}` : ""}${
+        info.config ? ` (config ${String(info.config)})` : ""
+      }`,
+    );
+  }
+  return found;
+}
+
 async function debugFullSystem(
   provider: AutoSurgTreeProvider,
   control: ControlClient,
@@ -1059,8 +1536,26 @@ async function debugFullSystem(
   const controlOnline = await isControlPlaneOnline(control);
 
   if (controlOnline && !mainSession) {
+    const others = describeRunningInstances();
+    const reason = `main.py is already running${others.length ? ` (${others.join("; ")})` : ""} outside the debugger.`;
+    const picked = await vscode.window.showWarningMessage(
+      `${reason} Full System has to launch main.py itself - Hot-Attach debugs the running process instead.`,
+      "Hot-Attach All Compute",
+      "Copy Instance Info",
+    );
+    if (picked === "Hot-Attach All Compute") {
+      return await debugAllComputes(provider, control, configPath);
+    }
+    if (picked === "Copy Instance Info") {
+      await copyText(
+        others.length
+          ? `Running AutoSurg instance(s): ${others.join("; ")}`
+          : `ControlPlane answers on this host but no runtime directory was readable at ${process.env.AUTOSURG_RUNTIME_DIR ?? "/tmp/autosurg"} (main.py likely runs on another host).`,
+      );
+      return;
+    }
     throw new Error(
-      "main.py is already running outside the debugger. Stop it before starting Full System debugging.",
+      `${reason} Stop it first, or use Hot-Attach. A leftover instance can be started around with AUTOSURG_ALLOW_CONCURRENT_INSTANCE=1.`,
     );
   }
 
@@ -1094,6 +1589,75 @@ async function debugFullSystem(
   await debugAllComputes(provider, control, configPath);
 }
 
+/**
+ * A crash is the one event worth interrupting for, and the relay already ships
+ * the fields that answer "what died and why" - so the notification says that,
+ * and the buttons go straight to the bundle and the module log instead of
+ * sending the user to find a directory on another host.
+ */
+async function notifyCrash(
+  event: SystemEvent,
+  control: ControlClient,
+  seen: Set<string>,
+): Promise<void> {
+  const key = event.crashId || `${event.module}:${Math.round(event.ts)}`;
+  if (seen.has(key)) {
+    return;
+  }
+  seen.add(key);
+  const who =
+    event.workerKey && event.workerKey !== event.module
+      ? `${event.module} (${event.workerKey})`
+      : (event.module ?? "module");
+  const why = [
+    event.reason ?? "crashed",
+    event.exitCode !== undefined && event.exitCode !== null
+      ? `exit ${String(event.exitCode)}`
+      : "",
+    event.signalName ?? "",
+    event.oom ? "OOM kill detected" : "",
+    event.autoRestart === false ? "auto-restart off" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const detail = event.stderrLastLine ? ` Last stderr: ${event.stderrLastLine}` : "";
+  const picked = await vscode.window.showWarningMessage(
+    `AutoSurg ${who} crashed - ${why}.${detail}`,
+    "Open Crash Bundle",
+    "Show Module Logs",
+    "Copy Summary",
+  );
+  if (picked === "Open Crash Bundle") {
+    if (event.crashId) {
+      await openCrashBundle(control, event.crashId, {
+        crash_id: event.crashId,
+        module: event.module,
+        worker_key: event.workerKey,
+        reason: event.reason,
+        exit_code: event.exitCode,
+        signal_name: event.signalName,
+        oom: event.oom,
+        stderr_tail: event.stderrLastLine,
+        ts: new Date(event.ts * 1000).toISOString(),
+      });
+    } else {
+      // Pre-`crash_id` relays: the history command still finds the bundle.
+      await showCrashHistory(control, undefined).catch(() => undefined);
+    }
+  } else if (picked === "Show Module Logs") {
+    await showModuleLogs(
+      control,
+      undefined,
+      undefined,
+      event.module ?? "",
+    ).catch(() => undefined);
+  } else if (picked === "Copy Summary") {
+    await copyText(
+      `${who} crashed: ${why}${detail} crash_id=${event.crashId ?? "-"}`,
+    );
+  }
+}
+
 async function isControlPlaneOnline(control: ControlClient): Promise<boolean> {
   try {
     const response = await control.request("ping", undefined, {
@@ -1119,6 +1683,20 @@ async function waitForControlPlane(
   throw new Error("Timed out waiting for the AutoSurg ControlPlane");
 }
 
+/**
+ * Which control-client flag a node's name has to go through. Compute services
+ * and replica keys are compute targets; orchestrators are in-process; anything
+ * else (gateway, ingress, LB) is a yaml module.
+ */
+function lifecycleTargetKind(node: AutoSurgNode): ControlTargetKind {
+  if (node.nodeKind === "orchestrator") {
+    return "orchestrator";
+  }
+  return node.nodeKind === "compute" || node.nodeKind === "replica"
+    ? "compute"
+    : "module";
+}
+
 async function runLifecycle(
   action: "start" | "stop" | "restart",
   node: AutoSurgNode | undefined,
@@ -1140,6 +1718,7 @@ async function runLifecycle(
   try {
     const result = await control.request(action, node.name, {
       force: action === "start",
+      targetKind: lifecycleTargetKind(node),
     });
     if (result.status === "error") {
       throw new Error(String(result.message ?? "ControlPlane request failed"));
@@ -1158,11 +1737,371 @@ async function waitForModuleReady(
   control: ControlClient,
   module: string,
   timeoutMs: number,
+  targetKind?: ControlTargetKind,
 ): Promise<void> {
   // One readiness definition for both attach paths.
-  if (!(await pollUntilReady(control, module, timeoutMs))) {
+  if (
+    !(await pollUntilReady(
+      control,
+      module,
+      timeoutMs,
+      undefined,
+      undefined,
+      targetKind,
+    ))
+  ) {
     throw new Error(`Timed out waiting for ${module} to become ready`);
   }
+}
+
+/**
+ * Crash and log triage.
+ *
+ * These go through the ControlPlane instead of the log directory on purpose:
+ * the usual debugging setup is an IDE on a laptop and ``main.py`` on the GPU
+ * box, where ``system/log/`` is not mounted locally. "Why did stereo die a
+ * minute ago?" has to be answerable from the tree without a scp round-trip.
+ */
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function firstLine(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) {
+    return "";
+  }
+  const lines = text.split("\n").filter((line) => line.trim());
+  return lines[lines.length - 1]?.trim().slice(0, 200) ?? "";
+}
+
+function crashSubtitle(crash: JsonMap): string {
+  const bits = [
+    String(crash.ts ?? ""),
+    `pid ${String(crash.pid ?? "?")}`,
+    crash.worker_generation !== undefined
+      ? `gen ${String(crash.worker_generation)}`
+      : "",
+    crash.exit_code !== undefined && crash.exit_code !== null
+      ? `exit ${String(crash.exit_code)}`
+      : "",
+    crash.signal_name ? String(crash.signal_name) : "",
+    crash.oom ? "OOM" : "",
+  ].filter(Boolean);
+  return bits.join(" · ");
+}
+
+async function showCrashHistory(
+  control: ControlClient,
+  node?: AutoSurgNode,
+): Promise<void> {
+  const service = node?.nodeKind === "replica" ? node.service : node?.name;
+  const reply = await control.request("crashes", service, {
+    limit: 30,
+    timeoutMs: 15000,
+  });
+  const crashes = asArray<JsonMap>(reply.crashes);
+  if (reply.status === "error") {
+    throw new Error(String(reply.message ?? "crash history failed"));
+  }
+  if (crashes.length === 0) {
+    void vscode.window.showInformationMessage(
+      service
+        ? `No crash bundles recorded for ${service}.`
+        : "No crash bundles recorded by this system.",
+    );
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    crashes.map((crash) => ({
+      label: `${String(crash.module ?? "?")}${crash.worker_key ? ` (${String(crash.worker_key)})` : ""} — ${String(crash.reason ?? "crashed")}`,
+      description: crashSubtitle(crash),
+      detail:
+        firstLine(crash.stderr_tail) ||
+        (crash.last_request
+          ? `last request: ${JSON.stringify(crash.last_request)}`
+          : undefined),
+      crash,
+    })),
+    { placeHolder: "Open which crash bundle?" },
+  );
+  if (!picked) {
+    return;
+  }
+  await openCrashBundle(
+    control,
+    String(picked.crash.crash_id ?? ""),
+    picked.crash,
+  );
+}
+
+/**
+ * Render one crash bundle as a readable document. The bundle is JSON on disk,
+ * but the fields that answer "why" (reason, exit, oom, stderr tail, last
+ * request) are what a reader wants first, so they are lifted into a header.
+ */
+async function openCrashBundle(
+  control: ControlClient,
+  crashId: string,
+  summary?: JsonMap,
+): Promise<void> {
+  if (!crashId) {
+    void vscode.window.showWarningMessage("This crash entry has no crash_id.");
+    return;
+  }
+  const reply = await control.request("crash-get", undefined, {
+    crashId,
+    timeoutMs: 15000,
+  });
+  if (reply.status === "error") {
+    throw new Error(String(reply.message ?? `unknown crash_id: ${crashId}`));
+  }
+  const crash = (reply.crash ?? summary ?? {}) as JsonMap;
+  const head = [
+    `# AutoSurg crash ${crashId}`,
+    "",
+    `- module: \`${String(crash.module ?? "?")}\`${crash.worker_key ? ` (worker_key \`${String(crash.worker_key)}\`)` : ""}`,
+    `- reason: ${String(crash.reason ?? "?")}`,
+    `- ts: ${String(crash.ts ?? "?")}  pid: ${String(crash.pid ?? "?")}  generation: ${String(crash.worker_generation ?? "?")}`,
+    `- exit_code: ${String(crash.exit_code ?? "?")}  signal: ${String(crash.signal ?? "?")} ${crash.signal_name ? `(${String(crash.signal_name)})` : ""}  oom: ${String(crash.oom ?? false)}`,
+    `- auto_restart: ${String(crash.auto_restart ?? false)}  attempt: ${String(crash.attempt ?? "?")}`,
+    crash.last_request
+      ? `- last_request: ${JSON.stringify(crash.last_request)}`
+      : "",
+    crash.stderr_path ? `- stderr: \`${String(crash.stderr_path)}\`` : "",
+    "",
+    "## stderr (tail)",
+    "",
+    "```",
+    String(crash.stderr_tail ?? "(empty)").trimEnd(),
+    "```",
+    "",
+    "## raw bundle",
+    "",
+    JSON.stringify(crash, null, 2),
+  ].filter((line) => line !== "");
+  const document = await vscode.workspace.openTextDocument({
+    language: "markdown",
+    content: `${head.join("\n")}\n`,
+  });
+  await vscode.window.showTextDocument(document, { preview: true });
+
+  const stderrPath = String(crash.stderr_path ?? "");
+  if (stderrPath && fs.existsSync(stderrPath)) {
+    await vscode.window.showTextDocument(
+      vscode.Uri.file(stderrPath),
+      { preview: true },
+    );
+  } else if (stderrPath) {
+    // Remote main.py: the bundle reached us over the ControlPlane, but the log
+    // file lives on that host. Copying the path is the useful fallback.
+    void vscode.window.showInformationMessage(
+      `Worker stderr lives on the system host: ${stderrPath}`,
+      "Copy Path",
+    ).then((picked) => {
+      if (picked === "Copy Path") {
+        void copyText(stderrPath);
+      }
+    });
+  }
+}
+
+/** Ask the running system for structured log entries (no local log dir needed). */
+async function showModuleLogs(
+  control: ControlClient,
+  provider: AutoSurgTreeProvider | undefined,
+  node?: AutoSurgNode,
+  moduleName?: string,
+): Promise<void> {
+  let target = node?.nodeKind === "category" ? undefined : node;
+  if (!target && !moduleName) {
+    if (!provider) {
+      return;
+    }
+    target = await provider.pickDebuggable([
+      "compute",
+      "orchestrator",
+      "module",
+    ]);
+  }
+  if (!target && !moduleName) {
+    return;
+  }
+  const levels = await vscode.window.showQuickPick(
+    [
+      { label: "Everything", value: "" },
+      { label: "ERROR and above", value: "ERROR,CRITICAL" },
+      { label: "WARNING and above", value: "WARNING,ERROR,CRITICAL" },
+      { label: "DEBUG and above", value: "DEBUG,INFO,WARNING,ERROR,CRITICAL" },
+    ],
+    { placeHolder: "Which log levels?" },
+  );
+  if (!levels) {
+    return;
+  }
+  const requestId = await vscode.window.showInputBox({
+    prompt: "Optional request_id filter (empty = all requests)",
+    ignoreFocusOut: true,
+  });
+  const module =
+    moduleName ??
+    (target!.nodeKind === "replica"
+      ? target!.service ?? target!.name
+      : target!.name);
+  const reply = await control.request("logs", module, {
+    targetKind: target ? lifecycleTargetKind(target) : "module",
+    level: levels.value || undefined,
+    requestId: requestId?.trim() || undefined,
+    replica:
+      target?.nodeKind === "replica" ? target.replica?.name : undefined,
+    tail: 500,
+    timeoutMs: 20000,
+  });
+  if (reply.status === "error") {
+    throw new Error(String(reply.message ?? "log query failed"));
+  }
+  const entries = asArray<JsonMap>(reply.entries).reverse();
+  const body = entries
+    .map(
+      (entry) =>
+        `${String(entry.ts ?? "")} ${String(entry.level ?? "").padEnd(7)} ${String(entry.module ?? entry.replica ?? "")} ${String(entry.event ?? "")} rid=${String(entry.request_id ?? "-")} ${String(entry.message ?? "")}`.trimEnd(),
+    )
+    .join("\n");
+  const header = `# ${module} — ${entries.length} entry(ies)${reply.truncated ? " (truncated)" : ""}\n# levels=${levels.value || "all"} request_id=${requestId?.trim() || "all"}\n\n`;
+  const document = await vscode.workspace.openTextDocument({
+    language: "log",
+    content: `${header}${body}\n`,
+  });
+  await vscode.window.showTextDocument(document, { preview: true });
+}
+
+/**
+ * POST to the system's WebUI (:control_port-8), which exposes the replica
+ * actions ``control_client.py`` does not (clone / scale / remove_replica).
+ */
+function webuiPost(
+  host: string,
+  port: number,
+  apiPath: string,
+  body: JsonMap,
+): Promise<JsonMap> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const request = http.request(
+      {
+        host,
+        port,
+        path: apiPath,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload),
+        },
+        timeout: 60000,
+      },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        response.on("end", () => {
+          try {
+            resolve(JSON.parse(text) as JsonMap);
+          } catch {
+            reject(
+              new Error(
+                `WebUI ${apiPath} replied ${String(response.statusCode)}: ${text.slice(0, 200)}`,
+              ),
+            );
+          }
+        });
+      },
+    );
+    request.on("timeout", () => {
+      request.destroy(new Error("WebUI request timed out"));
+    });
+    request.on("error", reject);
+    request.end(payload);
+  });
+}
+
+/**
+ * Replica management for LB-backed computes: clone one extra replica to debug
+ * while traffic keeps flowing, scale the service, or stop one replica. Only
+ * meaningful while the system runs, hence the webui rather than the yaml.
+ */
+async function replicaAction(
+  action: "clone" | "scale" | "stop",
+  node: AutoSurgNode | undefined,
+  provider: AutoSurgTreeProvider,
+  configPath: string,
+): Promise<void> {
+  const target =
+    node?.nodeKind === "compute"
+      ? node
+      : node?.nodeKind === "replica"
+        ? provider
+            .computeNodes()
+            .find((candidate) => candidate.name === node.service)
+        : undefined;
+  if (!target) {
+    void vscode.window.showInformationMessage(
+      "Pick a Compute module (or one of its replicas) in the AutoSurg view first.",
+    );
+    return;
+  }
+  if (action !== "stop" && target.runtime?.scalable === false) {
+    void vscode.window.showWarningMessage(
+      `${target.name} uses load_balance: none, so it cannot be cloned or scaled — restart it instead.`,
+    );
+    return;
+  }
+  const settings = vscode.workspace.getConfiguration("autosurg");
+  const host = settings.get<string>("controlHost", "localhost");
+  const override = settings.get<number>("webuiPort", 0);
+  const port =
+    override > 0 ? override : Math.max(1, readControlPort(configPath) - 8);
+
+  let apiPath = `/api/modules/${encodeURIComponent(target.name)}/`;
+  const body: JsonMap = {};
+  if (action === "scale") {
+    const max = target.runtime?.max_replicas ?? 4;
+    const answer = await vscode.window.showInputBox({
+      prompt: `Replicas to keep running for ${target.name} (max_replicas: ${max})`,
+      value: String(target.runtime?.replica_count ?? 1),
+      validateInput: (value) =>
+        /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= max
+          ? undefined
+          : `Enter a number between 1 and ${max}`,
+    });
+    if (!answer) {
+      return;
+    }
+    body.replicas = Number(answer);
+    apiPath += "scale";
+  } else if (action === "stop") {
+    const replica = node?.replica?.name ?? "";
+    const confirmed = await vscode.window.showWarningMessage(
+      `Stop ${replica}? The LB stops routing to it; a crashed replica is not resurrected by itself.`,
+      "Stop Replica",
+    );
+    if (confirmed !== "Stop Replica") {
+      return;
+    }
+    apiPath += `replicas/${encodeURIComponent(replica)}/stop`;
+  } else {
+    apiPath += "clone";
+  }
+
+  const reply = await webuiPost(host, port, apiPath, body);
+  if (reply.status === "error") {
+    throw new Error(String(reply.message ?? `${action} failed`));
+  }
+  void vscode.window.showInformationMessage(
+    `${target.name}: ${action} ${JSON.stringify(reply).slice(0, 160)}`,
+  );
+  setTimeout(() => void provider.refresh(), 1200);
 }
 
 function findAvailablePort(start: number): Promise<number> {
@@ -1276,6 +2215,44 @@ function refreshDummyContext(sessions: DummyDebugSessions): void {
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   registerTensorView(context);
   registerPlyView(context);
+  // Registered before the `modules.yaml` early return below: reading the logs
+  // of a system that is stopped (or whose config is gone) is the primary
+  // scenario for the log-analysis panel, and a missing config must not remove
+  // the entry point (ADR-0001).
+  const logAnalysisPanel = createLogAnalysisPanel(context, {
+    resolveDir: () =>
+      currentConfigPath
+        ? path.resolve(path.dirname(currentConfigPath), "..", "log")
+        : undefined,
+    webui: () => {
+      const settings = vscode.workspace.getConfiguration("autosurg");
+      const host = settings.get<string>("controlHost", "localhost");
+      const override = settings.get<number>("webuiPort", 0);
+      if (override > 0) {
+        return { host, port: override };
+      }
+      return {
+        host,
+        port: currentConfigPath
+          ? Math.max(1, readControlPort(currentConfigPath) - 8)
+          : 0,
+      };
+    },
+  });
+  context.subscriptions.push(
+    logAnalysisPanel,
+    vscode.commands.registerCommand("autosurg.analyzeLogs", () =>
+      logAnalysisPanel.show(),
+    ),
+    // Both of these bypass the webview entirely: if the panel's page script is
+    // dead, the user can still configure the directory and read host truth.
+    vscode.commands.registerCommand("autosurg.logAnalysis.setLogDir", () =>
+      logAnalysisPanel.setLogDirFromPalette(),
+    ),
+    vscode.commands.registerCommand("autosurg.logAnalysis.selfCheck", () =>
+      logAnalysisPanel.writeDiagnosticReport(),
+    ),
+  );
   extensionVersion = String(
     context.extension?.packageJSON?.version ?? "unknown",
   );
@@ -1301,9 +2278,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const provider = new AutoSurgTreeProvider(configPath, control);
   let monitorSink: MonitorPanel | undefined;
   const timeline = new EventTimeline();
+  // One notification per crash id: the relay can deliver the same event twice
+  // across a restart, and a doubled alert on the same death is how people start
+  // ignoring alerts.
+  const alertedCrashes = new Set<string>();
   timeline.onEvent = (event) => {
     provider.refresh();
     monitorSink?.handleEvent(event);
+    if (event.event === "module:crashed") {
+      void notifyCrash(event, control, alertedCrashes).catch((error) =>
+        console.error("AutoSurg crash notification failed", error),
+      );
+    }
   };
   provider.timeline = timeline;
   timeline.start(
@@ -1316,7 +2302,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       "event_relay.py",
     ).fsPath,
   );
-  const diagnostics = new ConfigurationDiagnostics(configPath);
+  const diagnostics = new ConfigurationDiagnostics(
+    configPath,
+    path.dirname(path.dirname(configPath)),
+  );
   const debugApi = vscode.debug as typeof vscode.debug & {
     activeDebugSessions?: readonly vscode.DebugSession[];
   };
@@ -1394,6 +2383,53 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("autosurg.watch", () =>
       void monitorPanel.promptAdd(),
+    ),
+    // Crash / log triage straight from the running system: these work on a
+    // remote main.py where system/log/ is not mounted in the IDE.
+    vscode.commands.registerCommand(
+      "autosurg.crashes",
+      (node?: AutoSurgNode) =>
+        showCrashHistory(control, node).catch((error) =>
+          vscode.window.showErrorMessage(
+            `AutoSurg crash history failed: ${String(error)}`,
+          ),
+        ),
+    ),
+    vscode.commands.registerCommand(
+      "autosurg.moduleLogs",
+      (node?: AutoSurgNode) =>
+        showModuleLogs(control, provider, node).catch((error) =>
+          vscode.window.showErrorMessage(
+            `AutoSurg log query failed: ${String(error)}`,
+          ),
+        ),
+    ),
+    vscode.commands.registerCommand(
+      "autosurg.replica.clone",
+      (node?: AutoSurgNode) =>
+        replicaAction("clone", node, provider, configPath).catch((error) =>
+          vscode.window.showErrorMessage(
+            `AutoSurg clone failed: ${String(error)}`,
+          ),
+        ),
+    ),
+    vscode.commands.registerCommand(
+      "autosurg.replica.scale",
+      (node?: AutoSurgNode) =>
+        replicaAction("scale", node, provider, configPath).catch((error) =>
+          vscode.window.showErrorMessage(
+            `AutoSurg scale failed: ${String(error)}`,
+          ),
+        ),
+    ),
+    vscode.commands.registerCommand(
+      "autosurg.replica.stop",
+      (node?: AutoSurgNode) =>
+        replicaAction("stop", node, provider, configPath).catch((error) =>
+          vscode.window.showErrorMessage(
+            `AutoSurg stop replica failed: ${String(error)}`,
+          ),
+        ),
     ),
     vscode.commands.registerCommand("autosurg.validate", () =>
       diagnostics.validate(true),

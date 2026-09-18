@@ -2,7 +2,7 @@
   "name": "autosurg-debug",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.26",
+  "version": "0.4.1",
   "publisher": "autosurg",
   "icon": "media/icon.png",
   "author": {
@@ -48,7 +48,13 @@
   "scripts": {
     "compile": "esbuild src/extension.ts --bundle --platform=node --external:vscode --outfile=dist/extension.js --sourcemap && esbuild media/tensorView.src.js --bundle --format=iife --outfile=media/tensorView.js --minify",
     "check": "tsc -p ./ --noEmit",
-    "test:attach": "esbuild test/attachHarness.ts --bundle --platform=node --outfile=.test/attachHarness.cjs --format=cjs && node .test/attachHarness.cjs"
+    "test:attach": "esbuild test/attachHarness.ts --bundle --platform=node --outfile=.test/attachHarness.cjs --format=cjs && node .test/attachHarness.cjs",
+    "test:logs": "esbuild test/logsHarness.ts --bundle --platform=node --outfile=.test/logsHarness.cjs --format=cjs && node .test/logsHarness.cjs",
+    "test:views": "esbuild test/logViewHarness.ts --bundle --platform=node --outfile=.test/logViewHarness.cjs --format=cjs && node .test/logViewHarness.cjs",
+    "test:webview": "esbuild test/webviewSmoke.ts --bundle --platform=node --outfile=.test/webviewSmoke.cjs --format=cjs && node .test/webviewSmoke.cjs",
+    "test:dirs": "esbuild test/logDirDiscoverHarness.ts --bundle --platform=node --outfile=.test/logDirDiscoverHarness.cjs --format=cjs && node .test/logDirDiscoverHarness.cjs",
+    "test:render": "esbuild test/renderGate.ts --bundle --platform=node --outfile=.test/renderGate.cjs --log-level=warning && node .test/renderGate.cjs",
+    "test:preview": "esbuild test/previewCapture.ts --bundle --platform=node --outfile=.test/previewCapture.cjs --log-level=warning && node .test/previewCapture.cjs && JSDOM_MODULES_DIR=${JSDOM_MODULES_DIR:-/tmp/jsdomtest/node_modules} node .test/previewCapture.cjs"
   },
   "contributes": {
     "commands": [
@@ -150,8 +156,46 @@
         "icon": "$(dashboard)"
       },
       {
+        "command": "autosurg.analyzeLogs",
+        "title": "%command.analyzeLogs%",
+        "icon": "$(law)"
+      },
+      {
+        "command": "autosurg.logAnalysis.setLogDir",
+        "title": "%command.logAnalysisSetLogDir%"
+      },
+      {
+        "command": "autosurg.logAnalysis.selfCheck",
+        "title": "%command.logAnalysisSelfCheck%"
+      },
+      {
         "command": "autosurg.watch",
         "title": "%command.watch%"
+      },
+      {
+        "command": "autosurg.crashes",
+        "title": "%command.crashes%",
+        "icon": "error"
+      },
+      {
+        "command": "autosurg.moduleLogs",
+        "title": "%command.moduleLogs%",
+        "icon": "output"
+      },
+      {
+        "command": "autosurg.replica.clone",
+        "title": "%command.replicaClone%",
+        "icon": "copy"
+      },
+      {
+        "command": "autosurg.replica.scale",
+        "title": "%command.replicaScale%",
+        "icon": "gist-modified"
+      },
+      {
+        "command": "autosurg.replica.stop",
+        "title": "%command.replicaStop%",
+        "icon": "debug-stop"
       }
     ],
     "keybindings": [
@@ -188,9 +232,19 @@
     "menus": {
       "view/title": [
         {
+          "command": "autosurg.analyzeLogs",
+          "when": "view == autosurg.modules",
+          "group": "navigation@0"
+        },
+        {
           "command": "autosurg.attachDiagnostics",
           "when": "view == autosurg.modules",
           "group": "navigation@6"
+        },
+        {
+          "command": "autosurg.crashes",
+          "when": "view == autosurg.modules",
+          "group": "navigation@5"
         },
         {
           "command": "autosurg.monitor",
@@ -224,6 +278,21 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "autosurg.debugHot",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.replica/",
+          "group": "inline@1"
+        },
+        {
+          "command": "autosurg.moduleLogs",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|orchestrator|module|replica)/",
+          "group": "inline@2"
+        },
+        {
+          "command": "autosurg.replica.stop",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.replica/",
+          "group": "inline@3"
+        },
         {
           "command": "autosurg.debugHot",
           "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|orchestrator)/",
@@ -278,6 +347,31 @@
           "command": "autosurg.dummyStop",
           "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/ && autosurg.dummyRunning",
           "group": "autosurgDummy@2"
+        },
+        {
+          "command": "autosurg.moduleLogs",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|orchestrator|module|replica)/",
+          "group": "autosurgLogs@1"
+        },
+        {
+          "command": "autosurg.crashes",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|module|replica)/",
+          "group": "autosurgLogs@2"
+        },
+        {
+          "command": "autosurg.replica.clone",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/",
+          "group": "autosurgReplicas@1"
+        },
+        {
+          "command": "autosurg.replica.scale",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/",
+          "group": "autosurgReplicas@2"
+        },
+        {
+          "command": "autosurg.replica.stop",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.replica/",
+          "group": "autosurgReplicas@1"
         },
         {
           "command": "autosurg.start",
@@ -361,6 +455,74 @@
           "maximum": 65535,
           "description": "%config.webuiPort%"
         },
+        "autosurg.logDir": {
+          "type": "string",
+          "default": "",
+          "description": "%config.logDir%"
+        },
+        "autosurg.validateWithFramework": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.validateWithFramework%"
+        },
+        "autosurg.logAnalysis.windowMb": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 256,
+          "description": "%config.logAnalysisWindowMb%"
+        },
+        "autosurg.logAnalysis.totalWindowMb": {
+          "type": "number",
+          "default": 12,
+          "minimum": 1,
+          "maximum": 256,
+          "description": "每次刷新在所有日志文件之间分摊的总读取预算（MB）。先读最新文件，超预算的旧文件会跳过并在面板里标注；没有这个上限时，几十个大文件会让每次刷新读几百 MB，把扩展宿主卡住。",
+          "markdownDescription": "Total bytes read per refresh, shared across files (MB). Newest files first; skipped files are reported in the panel. Without it, dozens of large files mean hundreds of MB per refresh, which freezes the extension host."
+        },
+        "autosurg.logAnalysis.timingWindowMb": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 256,
+          "description": "每个 *_timing.log 阶段耗时文件读取的尾部窗口（MB）。这些文件常达几十 MB 且没有时间戳，全量重读会让面板卡住；按尾部采样并在面板标注。",
+          "markdownDescription": "Tail window per `*_timing.log` stage dump (MB). These files are often tens of MB and carry no timestamps, so a full re-read froze the panel; a tail window is sampled and labelled."
+        },
+        "autosurg.logAnalysis.refreshMs": {
+          "type": "number",
+          "default": 5000,
+          "minimum": 500,
+          "maximum": 60000,
+          "description": "%config.logAnalysisRefreshMs%"
+        },
+        "autosurg.logAnalysis.alertOnCrash": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.logAnalysisAlertOnCrash%"
+        },
+        "autosurg.logAnalysis.alertP95Ms": {
+          "type": "number",
+          "default": 500,
+          "minimum": 0,
+          "description": "%config.logAnalysisAlertP95Ms%"
+        },
+        "autosurg.logAnalysis.alertP95Overrides": {
+          "type": "object",
+          "default": {},
+          "description": "%config.logAnalysisAlertP95Overrides%"
+        },
+        "autosurg.logAnalysis.alertBurstWindowMs": {
+          "type": "number",
+          "default": 5000,
+          "minimum": 0,
+          "description": "%config.logAnalysisAlertBurstWindowMs%"
+        },
+        "autosurg.logAnalysis.alertBurstMinCount": {
+          "type": "number",
+          "default": 15,
+          "minimum": 2,
+          "description": "%config.logAnalysisAlertBurstMinCount%"
+        },
         "autosurg.logView": {
           "type": "string",
           "enum": [
@@ -382,6 +544,11 @@
           "minimum": 1024,
           "maximum": 65535,
           "description": "%config.debugPortBase%"
+        },
+        "autosurg.preferConventionalDebugPorts": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.preferConventionalDebugPorts%"
         },
         "autosurg.dummyNFrames": {
           "type": "number",

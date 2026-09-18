@@ -7,16 +7,19 @@ AutoSurg Debug is a VS Code / Cursor extension for managing and debugging AutoSu
 ## Features
 
 - Reads the module manifest from `system/config/modules.yaml`
-- Shows Compute, Orchestrator, and infrastructure modules in a sidebar view
+- Shows Compute, Orchestrator, and infrastructure modules in a sidebar view, with one child row per live Compute replica (`stereo#0`) showing pid, worker generation and last crash
 - Displays module runtime status and Compute replica counts
-- Start, stop, and restart modules
-- Green **Hot-Attach**: hot-inject debugpy into a running Compute or Orchestrator while keeping process state
+- Start, stop, and restart modules; clone, scale, and stop individual replicas of an LB-backed Compute
+- Green **Hot-Attach**: hot-inject debugpy into a running Compute, replica, or Orchestrator while keeping process state
 - Orange **Restart-Attach**: restart a Compute, then attach (clears init state)
 - Attach to all enabled Compute modules at once
 - One-click debugging of the full system: Orchestrator in the main process plus all Compute modules
 - One-click Orchestrator debug session (launches `main.py` when the system is not running)
-- Automatic allocation of free debugpy ports
-- Checks YAML syntax, duplicate keys, dependency references, and path presets
+- Automatic allocation of free debugpy ports, preferring each module's conventional `launch.json` port
+- Checks YAML syntax, duplicate keys, dependency references, and path presets, then asks the framework itself (`python -m autosurg.runtime.module_registry`) whether the config is loadable
+- `AutoSurg: Show Crashes` opens the crash bundles the running system recorded (reason, exit code, OOM flag, stderr tail, last request) without needing the log directory locally
+- `AutoSurg: Query Module Logs` filters the structured event log by level and `request_id` over the ControlPlane
+- A crash notifies while you are in the editor, with the reason and the last stderr line already in the toast
 - Right-click Tensor / Mat image inspection while paused at a breakpoint, with slicing, pseudo-color, and a pixel probe
 - Interactive 3D point cloud viewer: `.ply` files, `(N, 2..7)` tensors, and Open3D / trimesh clouds, with a force-cloud command
 - Live system log tail (`AutoSurg: Show System Log Stream`) with backfill, auto-reconnect, and `rid=` request correlation
@@ -24,6 +27,8 @@ AutoSurg Debug is a VS Code / Cursor extension for managing and debugging AutoSu
 - 3D point cloud viewer (WebGL): auto-detects `(N, 3..7)` tensors, Open3D / trimesh clouds, and `.ply` files, with orbit camera, RGB/intensity/height coloring, and point picking
 
 Debug ports are preferredly hot-injected into running workers or the `main.py` process via ControlPlane `start_debug`; no `AUTOSURG_DEBUG_PORT` configuration is needed in `modules.yaml`. Each Compute row in the sidebar has two debug buttons: the green plug is Hot-Attach, the orange cycle arrow is Restart-Attach. Orchestrator rows also have a green Hot-Attach; since all Orchestrators share the single `main.py` process, only one main-process debug session is created.
+
+Hot-Attach and Restart-Attach address a Compute through the ControlPlane's *compute* namespace (`--compute stereo`, `--compute stereo#1`), not the generic module namespace. That distinction matters: `start_debug --module <name>` is resolved against the orchestrators first, so a Compute whose name collides with an orchestrator `display_name` gets a listener inside `main.py` and the tool reports success while your breakpoints in the worker stay grey. The tree always sends the specific flag, and the attach harness has a case that fails if this regresses.
 
 ## Installation
 
@@ -61,13 +66,23 @@ Pick the generated `autosurg-debug-*.vsix` file, then run:
 
 You can also right-click and choose `AutoSurg: Hot-Attach Compute` / `AutoSurg: Restart-Attach Compute`.
 
+### Replicas
+
+When a Compute runs behind its load balancer, its row expands into one child per replica with pid, generation and whether it ever crashed. A replica row hot-attaches with `--compute stereo#1`; because the `start_debug` RPC is delivered through the service LB, it lands on whichever replica is idle, so with more than one replica either scale to one replica first or clone a dedicated one:
+
+- **Clone Compute Replica** spawns an extra replica behind the LB, which is the cheap way to get a process that only your requests reach.
+- **Scale Compute Replicas** sets the desired count (bounded by the module's `max_replicas`).
+- **Stop This Replica** removes one replica without touching its siblings.
+
+Restart-Attach asks the supervisor for a predictable port: the module's own `env.AUTOSURG_DEBUG_PORT` if it declares one, otherwise the conventional port from `autosurg/infra/debugpy_runtime.py` (`qwenhl` 5678, `ll` 5679, `tracker` 5680, `ikpt` 5681, `stereo` 5682, `calib` 5683, orchestrator 5684, replica *n* = base + *n*). That is what makes a hand-written `launch.json` attach and a tree click land on the same endpoint. Set `autosurg.preferConventionalDebugPorts` to `false` to always scan up from `autosurg.debugPortBase`.
+
 ## Debugging One Compute Module Without The Whole System
 
 The Flow A/B/C entries above all need `main.py`, because they reach a worker the supervisor already owns. To iterate on `compute/compute_<module>.py` alone - no Gateway, no Orchestrator, no ingress, no camera - use the third button on a Compute row:
 
 `AutoSurg: Dummy-Attach Compute (Standalone)`
 
-It launches `workers/run_compute_worker.py` itself under debugpy and wires up everything standalone startup does *not* do on its own:
+It launches `autosurg/workers/run_compute_worker.py` itself under debugpy and wires up everything standalone startup does *not* do on its own (the pre-ADR-0005 `workers/` layout is still accepted, so one VSIX serves both trees):
 
 - **Interpreter** from the module's own `python:` / `conda_env:` entry in `modules.yaml` (`${MAIN_PYTHON}` and unresolvable envs fall back to a picker).
 - **`env:` block** replayed verbatim (`LL_MODEL_PATH`, `CUDA_VISIBLE_DEVICES`, ...). Standalone startup injects none of it, which is why a hand-started worker usually dies inside `on_setup`.
@@ -84,7 +99,7 @@ Frames are seeded once at startup and idle: the compute loop only runs business 
 
 `AutoSurg: Send Request To Dummy Worker`
 
-which sends `ping` / `probe` or any custom JSON request to the endpoint your dummy worker bound - and lists the action names it found in `compute/compute_<module>.py`, so you can fire the real handler your breakpoint sits in. Requests use a dedicated `ipc:///tmp/autosurg/dummy/<module>.rep.sock` namespace, so a dummy run never touches the real system's sockets. Conversely it never gets routed either: the worker is not registered with any ComputeRegistry, which is why no request arrives unless you send one.
+which sends `ping` / `probe` or any custom JSON request to the endpoint your dummy worker bound - and lists the action names it found in `<compute_package>/compute_<module>.py` (the package comes from the config's `workspace:` section), so you can fire the real handler your breakpoint sits in. Requests use a dedicated `ipc:///tmp/autosurg/dummy/<module>.rep.sock` namespace, so a dummy run never touches the real system's sockets. Conversely it never gets routed either: the worker is not registered with any ComputeRegistry, which is why no request arrives unless you send one.
 
 Because a suspended breakpoint holds the reply, `autosurg.dummyRequestTimeoutMs` is deliberately generous and the timeout message says what a suspend looks like.
 
@@ -220,7 +235,15 @@ Click the validate button at the top of the AutoSurg module view, or run:
 
 `AutoSurg: Validate Configuration`
 
-Results are shown in the editor's Problems pane.
+Results are shown in the Problems pane. Two checkers contribute: the extension's own YAML checks (syntax, duplicate keys, dependency references, path presets - anchored to the exact column), and the framework's own validator, `python -m autosurg.runtime.module_registry --config <path>` run with `autosurg.controlPython`. The second one is what keeps the extension honest about the current schema - field-name allowlists, the `workspace:` package names, `shared_memory:` kinds, replica/`load_balance` combinations, orchestrator `requires` wiring and port clashes are the registry's rules, and mirroring them in TypeScript would mean the extension keeps saying "valid" the week the schema grows a field. When that interpreter cannot import `autosurg` you get an Information note instead of a false green light; turn the pass off with `autosurg.validateWithFramework`.
+
+## Triaging A Crash
+
+`AutoSurg: Show Crashes` lists the crash bundles the running supervisor recorded and opens the one you pick as a readable document: reason, exit code / signal, OOM flag, auto-restart state, the last request the worker was serving, and the stderr tail - followed by the raw bundle. Because the query goes over the ControlPlane, it works when `system/log/` lives on the GPU box and not on your laptop. If the bundle's `stderr_path` is reachable locally it is opened too; otherwise the path is offered for copying so you can `scp` it.
+
+The same detail arrives unasked: `module:crashed` is published on the system event bus, the extension relays it, and the toast carries reason, exit code, OOM and the last stderr line with **Open Crash Bundle** / **Show Module Logs** / **Copy Summary** buttons. So a worker that dies while you are editing another file lands in front of you instead of being discovered when the next request times out.
+
+`AutoSurg: Query Module Logs` is the log-directory-free equivalent of grepping: it filters the structured event log by level and optional `request_id` (a replica row filters to that replica) and opens the result as a document, which is what you want after a crash - the surviving process's log lines around the death, not a terminal scrollback.
 
 ## Extension Settings
 
@@ -229,6 +252,10 @@ Results are shown in the editor's Problems pane.
 - `autosurg.controlPython`: Python used to run the ControlPlane client, defaults to `python3`
 - `autosurg.diagnosticsFolder`: folder for `attach-attempts.jsonl`; empty means the extension's global storage folder
 - `autosurg.debugPortBase`: first port tried when auto-assigning debug ports, defaults to `5678`
+- `autosurg.preferConventionalDebugPorts`: Restart-Attach asks for the module's own `AUTOSURG_DEBUG_PORT`, else the conventional `launch.json` port (replica *n* = base + *n*), instead of the first free port from `autosurg.debugPortBase`; on by default
+- `autosurg.validateWithFramework`: run the framework's `module_registry` validator during config validation, on by default
+- `autosurg.webuiPort`: WebUI port used by the log stream and the replica actions; `0` means ControlPlane port − 8 (`5552`)
+- `autosurg.logDir`: log directory for the analysis panel. When empty the extension follows the framework's own variables - `AUTOSURG_LOG_DIR`, then `<AUTOSURG_WORKSPACE>/log` - and only then derives `<system>/log` next to `modules.yaml`, so a launch that already sets them needs no setting here; the panel's status bar names the source that won
 - `autosurg.dummyNFrames`: how many leading slots of each dummy buffer hold frames, defaults to `8`; it does not size the segment - capacity and max_data_size come straight from modules.yaml
 - `autosurg.dummyFrameSource`: default frame source for dummy debugging (`random`, `random:WxH[:mono]`, or an image/video path); empty means bare `random`, i.e. a production-size noise frame. Slot caps come from modules.yaml, not from this extension
 - `autosurg.dummyShmKeys`: override which SHM keys get seeded instead of deriving them from `depends_on`
@@ -265,6 +292,14 @@ Hot-Attach does **not** silently restart anything: when it cannot inject, it sto
 Every failure offer **Copy Diagnostics** (also `AutoSurg: Copy Attach Diagnostics`, and the report icon in the module view title). The bundle contains the extension/VS Code versions, the ControlPlane endpoint, active debugger sessions, reserved ports, and the last attach attempts with their raw replies — paste it instead of describing what you clicked. Attempts are also appended to `attach-attempts.jsonl` in the extension's global storage folder; point `autosurg.diagnosticsFolder` somewhere shared to collect them.
 
 Only when you choose **Restart-Attach** is the module restarted (which clears in-process state). If you want that behaviour automatically, that is a deliberate choice: an auto-restart hides whether debugpy injection itself is broken.
+
+### Breakpoints in the worker never hit although Hot-Attach reported success
+
+Check which process the session is attached to: a listener inside `main.py` means the name was resolved as an orchestrator. The tree addresses Computes with `--compute`, so this now only happens if you attach by hand with `--module`, or if two windows attach at once. With several replicas an RPC only reaches one of them - scale to a single replica, or clone one and debug that.
+
+### Debug Full System refuses because another instance is running
+
+The message names the instance when it can read the runtime directory (`/tmp/autosurg/<pid>/instance.json`): pid, workspace and config path. That distinguishes a colleague's session from your own orphaned run, and **Copy Instance Info** puts the same text on the clipboard. `AUTOSURG_ALLOW_CONCURRENT_INSTANCE=1` starts around the guard when a second instance is deliberate.
 
 ### The dummy worker launched but never answers a ping
 
