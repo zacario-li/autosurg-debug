@@ -7,6 +7,18 @@ export interface SystemEvent {
   module?: string;
   kind?: string;
   ts: number;
+  /** Replica key (`stereo#1`) when the event is about one replica. */
+  replica?: string;
+  // ``module:crashed`` carries enough detail to triage without opening a file:
+  // the IDE is usually not on the host that owns system/log/.
+  crashId?: string;
+  reason?: string;
+  exitCode?: number | null;
+  signalName?: string;
+  oom?: boolean;
+  workerKey?: string;
+  autoRestart?: boolean;
+  stderrLastLine?: string;
 }
 
 const VERBS: Record<string, string> = {

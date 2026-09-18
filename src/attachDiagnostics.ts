@@ -17,16 +17,22 @@
  * Every cause below maps to a signal we can actually observe. Verified against
  * the sibling system checkout (`srt-h/system`) that this extension drives:
  *
- *   - `runtime/control_plane.py`     -> {"status":"error","message":"unknown action: X"}
- *   - `runtime/system_supervisor.py` -> {"status":"error","code":"RPC_TIMEOUT"} and the
+ *   - `autosurg/runtime/control_plane.py` -> {"status":"error","message":"unknown action: X"}
+ *   - `autosurg/runtime/system_supervisor.py` -> {"status":"error","code":"RPC_TIMEOUT"} and the
  *                                       literal messages "unknown module: X",
  *                                       "X is not a compute module",
  *                                       "X is not running",
  *                                       "unknown orchestrator: X",
  *                                       "orchestrator 'X' is not running"
- *   - `infra/debugpy_runtime.py`     -> codes DEBUGPY_IMPORT / DEBUGPY_LISTEN
- *   - `runtime/compute_lb.py`,
- *     `runtime/compute_loop.py`      -> codes WORKER_UNAVAILABLE / COMPUTE_HANDLER_ERROR
+ *   - `autosurg/infra/debugpy_runtime.py` -> codes DEBUGPY_IMPORT / DEBUGPY_LISTEN
+ *   - `autosurg/runtime/compute_lb.py`,
+ *     `autosurg/runtime/compute_loop.py` -> codes WORKER_UNAVAILABLE / COMPUTE_HANDLER_ERROR
+ *
+ * (ADR-0005 moved these modules into the `autosurg` package; the wire wording
+ * they emit is unchanged, so the table below still matches both layouts. When
+ * updating a pattern, check it against the file named here rather than against
+ * a grep of the whole tree - the point of this header is that every row has an
+ * owner on the system side.)
  *
  * Causes marked UNVERIFIED are inferred from strings the *extension* itself
  * produces; they are honest about being weak and always keep the raw text.
@@ -169,7 +175,7 @@ export const CAUSE_ADVICE: Record<AttachCause, CauseAdvice> = {
   ready_wait_timeout: {
     summary: "The module never reported ready.",
     advice:
-      "Check system/log/latest_log.log for this module: usually a wrong Python environment or a missing CUDA library.",
+      "Check the worker's own stderr at <log>/workers/<worker>-<pid>-g<gen>.stderr.log (e.g. stereo#0-1626798-g1.stderr.log; stereo__lb-… is its load balancer), plus system/log/latest_log.log: usually a wrong Python environment, a missing CUDA library, or a model path that only exists on the GPU box. If it already died once, AutoSurg: Show Crashes has the recorded bundle.",
   },
   invalid_reply: {
     summary: "The control reply was not readable.",

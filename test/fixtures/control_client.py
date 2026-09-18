@@ -44,10 +44,30 @@ def main():
     parser.add_argument("--timeout-ms", type=int, default=10000)
     parser.add_argument(
         "action",
-        choices=["list", "status", "restart", "start", "stop", "ping", "start_debug"],
+        choices=[
+            "list",
+            "status",
+            "restart",
+            "start",
+            "stop",
+            "ping",
+            "start_debug",
+            "logs",
+            "crashes",
+            "crash-get",
+        ],
         help="Control action",
     )
-    parser.add_argument("--module", default=None, help="Module name (for status/restart/start/stop/start_debug)")
+    parser.add_argument(
+        "--module",
+        default=None,
+        help="Yaml module name (compute / gateway / ingress). Prefer --compute for a compute worker.",
+    )
+    parser.add_argument(
+        "--compute",
+        default=None,
+        help="Compute worker name (for status/restart/start/stop/start_debug)",
+    )
     parser.add_argument(
         "--orchestrator",
         default=None,
@@ -74,10 +94,23 @@ def main():
         help="debugpy bind host for start_debug (default: localhost)",
     )
     parser.add_argument("--json", action="store_true", help="Print raw JSON only")
+    parser.add_argument("--replica", default=None, help="Replica key (e.g. stereo#0) for logs")
+    parser.add_argument("--tail", type=int, default=200, help="Max log/crash lines to return")
+    parser.add_argument("--level", default=None, help="Log level filter (comma-separated)")
+    parser.add_argument("--request-id", default=None, help="Filter logs by request_id")
+    parser.add_argument("--since", default=None, help="ISO timestamp lower bound for logs")
+    parser.add_argument("--until", default=None, help="ISO timestamp upper bound for logs")
+    parser.add_argument("--crash-id", default=None, help="crash_id for crash-get")
+    parser.add_argument("--limit", type=int, default=20, help="Max crash history entries")
     args = parser.parse_args()
 
-    # --orchestrator takes precedence; both default to module-level semantics
-    target = args.orchestrator or args.module or "all"
+    n_targets = sum(
+        value is not None for value in (args.module, args.compute, args.orchestrator)
+    )
+    if n_targets > 1:
+        parser.error("use only one of --module, --compute, --orchestrator")
+
+    target = args.orchestrator or args.compute or args.module or "all"
 
     client = ControlClient(
         host=args.host,
@@ -89,9 +122,30 @@ def main():
     payload = {"action": args.action}
     if args.action in ("status", "restart", "start", "stop", "start_debug"):
         payload["module"] = target
+    if args.action == "logs":
+        payload = {
+            "action": "logs",
+            "module": args.compute or args.module,
+            "replica": args.replica,
+            "tail": args.tail,
+            "level": args.level,
+            "request_id": args.request_id,
+            "since": args.since,
+            "until": args.until,
+        }
+        payload = {k: v for k, v in payload.items() if v is not None}
+    if args.action == "crashes":
+        payload = {"action": "crash_history", "limit": args.limit}
+        if args.compute or args.module:
+            payload["module"] = args.compute or args.module
+    if args.action == "crash-get":
+        crash_id = args.crash_id or args.module
+        if not crash_id:
+            parser.error("crash-get requires --crash-id")
+        payload = {"action": "crash_get", "crash_id": crash_id}
     if args.action == "start_debug":
-        if not args.module and not args.orchestrator:
-            parser.error("start_debug requires --module or --orchestrator")
+        if not args.module and not args.orchestrator and not args.compute:
+            parser.error("start_debug requires --compute, --module, or --orchestrator")
         if args.debug_port is not None:
             payload["port"] = args.debug_port
         payload["host"] = args.debug_host
@@ -114,6 +168,13 @@ def main():
         "start_debug",
     ):
         payload["is_orchestrator"] = True
+    if args.compute and args.action in (
+        "restart",
+        "start",
+        "stop",
+        "start_debug",
+    ):
+        payload["is_compute"] = True
 
     try:
         response = client.request(payload)

@@ -202,6 +202,18 @@ class FakePlane:
         if action == "status":
             return self.status_reply(module)
         if action == "start_debug":
+            if self.args.strict_kinds and not request.get("is_compute") and not request.get(
+                "is_orchestrator"
+            ):
+                # Stands in for the real misroute: a compute name sent as
+                # --module is resolved against the orchestrators, and the
+                # ControlPlane answers about a different process than the one
+                # the user asked about. Refusing loudly here is what proves the
+                # extension sends --compute.
+                return {
+                    "status": "error",
+                    "message": f"{module} is not a compute module",
+                }
             return self.debug_reply(module, host, port)
         return {"status": "error", "message": f"unknown action: {action}"}
 
@@ -212,6 +224,11 @@ def main() -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--fault", choices=FAULTS, default="none")
     parser.add_argument("--listen", action="store_true")
+    parser.add_argument(
+        "--strict-kinds",
+        action="store_true",
+        help="refuse start_debug that carries neither is_compute nor is_orchestrator",
+    )
     parser.add_argument(
         "--ready-after",
         type=int,

@@ -6,8 +6,8 @@ debugger. The point is the cost asymmetry: this finishes in a few hundred
 milliseconds, while finding out that a spec was wrong costs a full model load
 (vLLM / IGEV startup is minutes) and then a bare traceback.
 
-Slot geometry is read through ``runtime.dummy_shm.load_shared_memory_layout()`` -
-the same helper the worker calls - so ``config/modules.yaml`` stays the single
+Slot geometry is read through ``dummy_shm.load_shared_memory_layout()`` - the
+same helper the worker calls - so ``config/modules.yaml`` stays the single
 source of truth and nothing in here can drift from it. Payload sizes are measured
 with the worker's own frame encoder.
 
@@ -16,7 +16,8 @@ Usage (run with the module's own interpreter)::
     python dummy_preflight.py <system-dir> <n_frames> [--config=PATH]
                               [--alloc-probe] <KEY[=SOURCE]>...
 
-``<system-dir>`` goes on ``sys.path`` so ``runtime.dummy_shm`` resolves; the script
+``<system-dir>`` goes on ``sys.path`` so ``autosurg.runtime.dummy_shm`` resolves
+(ADR-0005; the flat pre-ADR ``runtime.dummy_shm`` is still accepted); the script
 ships inside the extension, so it cannot derive that path from ``__file__``.
 ``--config`` is the ``modules.yaml`` to measure against (the extension passes the
 catalog config, which is not always the repo default). ``--alloc-probe`` builds
@@ -70,6 +71,24 @@ def system_dir(raw: str) -> str:
 def attach_system_path(root: str) -> None:
     sys.path.insert(0, root)
 
+
+def import_dummy_shm():
+    """Return the ``dummy_shm`` module of whichever framework layout is present.
+
+    ADR-0005 moved the runtime into the ``autosurg`` package; a checkout from
+    before it exposes the same helpers as ``runtime.dummy_shm``. Trying the new
+    layout first keeps the extension useful across the upgrade boundary instead
+    of silently skipping the preflight (which is what it used to do, and a
+    skipped preflight looks exactly like a passing one).
+    """
+    try:
+        from autosurg.runtime import dummy_shm  # type: ignore
+
+        return dummy_shm
+    except ImportError:
+        from runtime import dummy_shm  # type: ignore  # pre-ADR-0005 layout
+
+        return dummy_shm
 
 # --------------------------------------------------------------------------- #
 # payload measurement, through the worker's own encoder
@@ -322,7 +341,7 @@ def main() -> int:
     try:
         import yaml  # noqa: F401  (dependency probe: the worker imports it too)
 
-        import runtime.dummy_shm as dummy_shm
+        dummy_shm = import_dummy_shm()
     except Exception as exc:
         # No worker code -> no opinion. Launching is still better than blocking.
         return emit(
@@ -330,7 +349,7 @@ def main() -> int:
                 "ok": True,
                 "segments": [],
                 "problems": [],
-                "notes": [f"preflight skipped: cannot import runtime.dummy_shm ({exc})"],
+                "notes": [f"preflight skipped: cannot import dummy_shm ({exc})"],
                 "estimate": {},
             },
             EXIT_OK,

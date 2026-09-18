@@ -1,6 +1,8 @@
 /**
  * Standalone ("dummy") compute debugging: the IDE-side half of
- * ``workers/run_compute_worker.py --dummy-shm``.
+ * ``autosurg/workers/run_compute_worker.py --dummy-shm`` (ADR-0005 moved the
+ * framework into the ``autosurg`` package; the pre-ADR ``workers/`` layout is
+ * still accepted so one extension build serves both checkouts).
  *
  * The ControlPlane flows in ``extension.ts`` (Hot-Attach / Restart-Attach) all
  * need ``main.py`` running, because they talk to a worker the supervisor
@@ -41,6 +43,10 @@ interface YamlModule extends JsonMap {
   env?: Record<string, string>;
   shm?: string | string[];
   compute_ipc_endpoint?: string;
+  /** Explicit compute source file, overriding ``<compute_package>/compute_<name>.py``. */
+  module_path?: string;
+  load_balance?: string;
+  replicas?: number;
 }
 
 interface DummyCatalog {
@@ -49,10 +55,14 @@ interface DummyCatalog {
   configPath: string;
   modules: Record<string, YamlModule>;
   sharedMemory: Record<string, { kind?: string }>;
+  /** ``workspace.compute_package`` (ADR-0005): where ``compute_<name>.py`` lives. */
+  computePackage: string;
 }
 
 interface DummySession {
   module: string;
+  /** Compute package of the catalog this session was launched from. */
+  computePackage?: string;
   /** ipc:// (or tcp://) address the standalone worker binds. */
   endpoint: string;
   interpreter: string;
@@ -200,10 +210,10 @@ export class DummyDebugSessions implements vscode.Disposable {
       return;
     }
 
-    const workerScript = path.join(catalog.systemDir, "workers", "run_compute_worker.py");
-    if (!fs.existsSync(workerScript)) {
+    const workerScript = resolveWorkerScript(catalog.systemDir);
+    if (!workerScript) {
       throw new Error(
-        `run_compute_worker.py not found at ${workerScript}. Check autosurg.configPath - the system dir is derived from it.`,
+        `run_compute_worker.py not found under ${catalog.systemDir} (looked in autosurg/workers and workers). Check autosurg.configPath - the system dir is derived from it.`,
       );
     }
 
@@ -266,6 +276,20 @@ export class DummyDebugSessions implements vscode.Disposable {
     }
     env.AUTOSURG_MODULE_NAME = name;
     env.AUTOSURG_MODULES_CONFIG = catalog.configPath;
+    // The worker resolves its own module file from AUTOSURG_MODULE_PATH or
+    // ``<AUTOSURG_COMPUTE_PACKAGE>/compute_<name>`` inside AUTOSURG_WORKSPACE.
+    // Standalone has no supervisor to inject those, and a renamed compute
+    // package (``workspace: {compute_package: ...}``) would otherwise make the
+    // worker die with a module-import error deep in bootstrap_worker.
+    env.AUTOSURG_WORKSPACE = catalog.systemDir;
+    env.AUTOSURG_COMPUTE_PACKAGE = catalog.computePackage;
+    env.AUTOSURG_REPLICA_NAME = name;
+    if (String(config.module_path ?? "").trim()) {
+      env.AUTOSURG_MODULE_PATH = resolveModulePath(
+        catalog.systemDir,
+        String(config.module_path),
+      );
+    }
     // ``load_balance``/LB mode would make the worker connect to a broker
     // instead of binding --endpoint; standalone is always legacy ROUTER bind.
     env.AUTOSURG_LB_MODE = "";
@@ -311,6 +335,7 @@ export class DummyDebugSessions implements vscode.Disposable {
       frameSource: specs.join(", ") || "none (degraded: no frame access)",
       sessionName,
       systemDir: catalog.systemDir,
+      computePackage: catalog.computePackage,
     });
     this.lastModule = name;
     void vscode.commands.executeCommand("setContext", "autosurg.dummyRunning", true);
@@ -334,7 +359,7 @@ export class DummyDebugSessions implements vscode.Disposable {
     }
 
     const picked = await vscode.window.showInformationMessage(
-      `AutoSurg dummy worker ready: ${name} on ${endpoint} (${keys.length} dummy SHM key(s)). Breakpoints in compute/compute_${name}.py now need a request to hit - frames alone execute no business code.`,
+      `AutoSurg dummy worker ready: ${name} on ${endpoint} (${keys.length} dummy SHM key(s)). Breakpoints in ${catalog.computePackage}/compute_${name}.py now need a request to hit - frames alone execute no business code.`,
       "Send Request",
       "Copy Command",
     );
@@ -360,6 +385,7 @@ export class DummyDebugSessions implements vscode.Disposable {
     const payload = await this.pickRequest(
       target.module,
       target.systemDir,
+      target.computePackage,
     );
     if (!payload) {
       return;
@@ -472,9 +498,10 @@ export class DummyDebugSessions implements vscode.Disposable {
   private async pickRequest(
     module: string,
     systemDir: string,
+    computePackage = "compute",
   ): Promise<JsonMap | undefined> {
     const history = this.remembered<string[]>(`dummy.actions.${module}`, []);
-    const known = await discoverActions(systemDir, module);
+    const known = await discoverActions(systemDir, module, computePackage);
     const names = [...new Set(["ping", "probe", ...known, ...history])].filter(
       (name) => !name.startsWith("{"),
     );
@@ -537,11 +564,14 @@ export class DummyDebugSessions implements vscode.Disposable {
   private async loadCatalog(): Promise<DummyCatalog> {
     const text = await fs.promises.readFile(this.configPath, "utf8");
     const raw = (parseDocument(text, { uniqueKeys: false }).toJS() ?? {}) as JsonMap;
+    const workspace = record<unknown>(raw.workspace);
     return {
       systemDir: path.dirname(path.dirname(this.configPath)),
       configPath: this.configPath,
       modules: record<YamlModule>(raw.modules),
       sharedMemory: record<{ kind?: string }>(raw.shared_memory),
+      computePackage:
+        String(workspace.compute_package ?? "compute").trim() || "compute",
     };
   }
 
@@ -1176,23 +1206,48 @@ function quoteShell(value: string): string {
 }
 
 /**
- * Business action names declared in ``compute/compute_<module>.py``, so the
- * sender offers more than ping/probe. Best-effort: the worker answers unknown
- * actions with an error, and an example request for only ``ping`` proves
- * attach-only debug sessions are actually idle - seeing real action names is
- * what makes the request picker useful.
+ * ``autosurg/workers/run_compute_worker.py`` since ADR-0005, ``workers/`` before
+ * it. Both are probed because the extension has to work against whatever
+ * checkout the user has open, and a wrong path is a launch error the user
+ * cannot explain from the message alone.
+ */
+function resolveWorkerScript(systemDir: string): string | undefined {
+  const candidates = [
+    path.join(systemDir, "autosurg", "workers", "run_compute_worker.py"),
+    path.join(systemDir, "workers", "run_compute_worker.py"),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
+/** ``module_path`` is workspace-relative in yaml; the worker wants a real path. */
+function resolveModulePath(systemDir: string, declared: string): string {
+  const expanded = declared.trim();
+  return path.isAbsolute(expanded) ? expanded : path.join(systemDir, expanded);
+}
+
+/**
+ * Business action names declared in the module's compute file, so the sender
+ * offers more than ping/probe. Best-effort: the worker answers unknown actions
+ * with an error, and an example request for only ``ping`` proves attach-only
+ * debug sessions are actually idle - seeing real action names is what makes the
+ * request picker useful.
  */
 const actionCache = new Map<string, string[]>();
 
 async function discoverActions(
   systemDir: string,
   module: string,
+  computePackage = "compute",
 ): Promise<string[]> {
   const cached = actionCache.get(module);
   if (cached) {
     return cached;
   }
-  const candidate = path.join(systemDir, "compute", `compute_${module}.py`);
+  const candidate = path.join(
+    systemDir,
+    computePackage,
+    `compute_${module}.py`,
+  );
   let text: string;
   try {
     text = await fs.promises.readFile(candidate, "utf8");

@@ -31,12 +31,40 @@ export interface JsonMap {
   [key: string]: unknown;
 }
 
+/**
+ * Which control-plane target namespace a name belongs to.
+ *
+ * ``control_client.py`` resolves a name differently per flag: ``--compute``
+ * addresses a compute worker (and, since the replica work, a replica key such
+ * as ``stereo#0``), ``--orchestrator`` an in-process orchestrator, ``--module``
+ * a gateway/ingress module. Sending a compute name through ``--module`` is not
+ * a no-op: the ControlPlane routes it to the *process* called ``main.py`` when a
+ * compute shares a display_name with an orchestrator, so the debugger attaches
+ * to the wrong interpreter and reports success. See
+ * ``system/doc/onboarding/issue-start-debug-name-collision.md``.
+ */
+export type ControlTargetKind = "compute" | "orchestrator" | "module";
+
 export interface ControlRequestOptions {
   force?: boolean;
   env?: Record<string, string>;
   timeoutMs?: number;
   debugPort?: number;
   debugHost?: string;
+  /** Defaults to ``--module`` (the historical behaviour). */
+  targetKind?: ControlTargetKind;
+  /** Replica key (``stereo#1``) for log queries. */
+  replica?: string;
+  /** ``logs`` tail limit. */
+  tail?: number;
+  /** ``logs`` level filter (comma separated). */
+  level?: string;
+  /** ``logs`` request_id filter. */
+  requestId?: string;
+  /** ``crashes`` history limit. */
+  limit?: number;
+  /** ``crash-get`` id. */
+  crashId?: string;
 }
 
 /** The subset of the extension's ControlClient this kernel needs. */
@@ -78,6 +106,12 @@ export interface HotAttachRequest {
   readonly module: string;
   /** Orchestrators live in main.py and share one listener on the conventional port. */
   readonly isOrchestrator?: boolean;
+  /**
+   * Control-plane namespace of `module`. Left unset the request keeps the
+   * historical ``--module`` routing, which the harness still exercises; production
+   * callers set it so a compute name can never be mistaken for an orchestrator.
+   */
+  readonly kind?: ControlTargetKind;
   /** Fail fast if false instead of waiting through a restart cycle. */
   readonly allowRestartWait?: boolean;
   readonly readyTimeoutMs?: number;
@@ -108,12 +142,14 @@ export async function pollUntilReady(
   timeoutMs: number,
   now: () => number = Date.now,
   intervalMs: number = READY_POLL_INTERVAL_MS,
+  targetKind?: ControlTargetKind,
 ): Promise<boolean> {
   const deadline = now() + timeoutMs;
   for (;;) {
     try {
       const status = await control.request("status", module, {
         timeoutMs: STATUS_TIMEOUT_MS,
+        targetKind,
       });
       if (status.ready === true && status.restarting !== true) {
         return true;
@@ -178,6 +214,8 @@ export async function hotAttach(
   const now = hooks.now ?? Date.now;
   const startedAt = now();
   const steps: HotAttachStep[] = [];
+  const kind: ControlTargetKind =
+    request.kind ?? (request.isOrchestrator ? "orchestrator" : "module");
 
   // 1. Is there a live process to inject into at all?
   const statusStart = now();
@@ -185,6 +223,7 @@ export async function hotAttach(
   try {
     status = await control.request("status", request.module, {
       timeoutMs: STATUS_TIMEOUT_MS,
+      targetKind: kind,
     });
   } catch (error) {
     const classified = classifyControlError(error);
@@ -240,6 +279,7 @@ export async function hotAttach(
   try {
     reply = await control.request("start_debug", request.module, {
       timeoutMs: START_DEBUG_TIMEOUT_MS,
+      targetKind: kind,
     });
   } catch (error) {
     const classified = classifyControlError(error);

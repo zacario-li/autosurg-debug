@@ -46,6 +46,8 @@ interface Case {
   readonly planeArgs?: readonly string[];
   readonly clientScript?: string;
   readonly isOrchestrator?: boolean;
+  /** Control-plane namespace the request routes through (see Case names). */
+  readonly kind?: "compute" | "orchestrator" | "module";
   readonly expect: "attached" | "already-listening" | "under-debugger" | "failed";
   readonly expectCause?: string;
   readonly expectPortAdvertised?: boolean;
@@ -67,6 +69,26 @@ const CASES: readonly Case[] = [
     fault: "already-listening",
     planeArgs: ["--listen"],
     expect: "already-listening",
+  },
+  {
+    // The routing bug this case pins down: a compute name reaching the
+    // ControlPlane without is_compute is resolved against the orchestrators,
+    // so the debugger attaches to main.py and the tool reports success. The
+    // strict fake plane refuses anything that is not flagged as compute.
+    name: "compute hot-attach is routed as --compute",
+    fault: "none",
+    kind: "compute",
+    planeArgs: ["--strict-kinds", "--listen"],
+    expect: "attached",
+    expectPortAdvertised: true,
+  },
+  {
+    name: "compute name routed as --module is refused, not mis-attached",
+    fault: "none",
+    kind: "module",
+    planeArgs: ["--strict-kinds"],
+    expect: "failed",
+    expectCause: "module_wrong_kind",
   },
   {
     name: "main.py already under an F5 session: reuse, not failure",
@@ -264,7 +286,17 @@ function makeClient(script: string, port: number): ControlLike {
           "--json",
         ];
         if (module) {
-          args.push("--module", module);
+          // Mirrors ControlClient.spawn in src/extension.ts: the flag is the
+          // routing decision, so a fixture that always sent --module would let
+          // the compute/orchestrator mix-up through unnoticed.
+          args.push(
+            options?.targetKind === "compute"
+              ? "--compute"
+              : options?.targetKind === "orchestrator"
+                ? "--orchestrator"
+                : "--module",
+            module,
+          );
         }
         const child = spawn(PYTHON, args, { cwd: SYSTEM_DIR });
         let stdout = "";
@@ -415,6 +447,7 @@ async function runCase(testCase: Case): Promise<string[]> {
       {
         module: "stereo",
         isOrchestrator: testCase.isOrchestrator,
+        kind: testCase.kind,
         readyTimeoutMs: testCase.readyTimeoutMs,
       },
       {
