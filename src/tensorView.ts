@@ -1590,7 +1590,7 @@ export function renderHtml(webview: vscode.Webview, scriptUri: vscode.Uri): stri
     }
     .empty-state .k { color: var(--fg); font-weight: 600; font-size: 12.5px; }
     .empty-state .s { color: var(--muted); max-width: 320px; }
-    #tip {
+    #tip, #uitip {
       position: absolute; pointer-events: none; z-index: 4;
       background: color-mix(in srgb, #05070b 88%, transparent); border: 1px solid var(--border);
       color: #e6ebf4; padding: 5px 9px; border-radius: 6px; font-size: 11px;
@@ -1598,6 +1598,7 @@ export function renderHtml(webview: vscode.Webview, scriptUri: vscode.Uri): stri
       font-family: var(--vscode-editor-font-family, monospace);
       box-shadow: 0 6px 20px rgba(0,0,0,.45); backdrop-filter: blur(4px);
     }
+    #uitip { position: fixed; z-index: 20; }
 
     /* ---------- inspector ---------- */
     #inspector {
@@ -1703,6 +1704,7 @@ export function renderHtml(webview: vscode.Webview, scriptUri: vscode.Uri): stri
         </div>
       </div>
       <div id="tip" hidden></div>
+      <div id="uitip" hidden></div>
       <div class="hud"><span id="zoom">100%</span></div>
     </div>
     <aside id="inspector">

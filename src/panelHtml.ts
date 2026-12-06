@@ -762,18 +762,43 @@ export function renderPanelHtml(version: string, boot?: BootFrames, nonce?: stri
       }
     });
     tip.classList.add("on");
-    let left = x + 14;
-    let top = y + 14;
+    // The pointer hotspot is the tip of the arrow; the cursor body extends
+    // down and to the right. Keep the box outside that body, and keep the
+    // same gap when the box flips to the other side of the pointer.
+    const gapX = 22;
+    const gapY = 26;
     const w = tip.offsetWidth || 260;
     const height = tip.offsetHeight || 70;
-    if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - 10);
-    if (top + height > window.innerHeight - 8) top = Math.max(8, y - height - 10);
+    let left = x + gapX;
+    let top = y + gapY;
+    if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - gapX);
+    if (top + height > window.innerHeight - 8) top = Math.max(8, y - height - gapY);
     tip.style.left = left + "px";
     tip.style.top = top + "px";
   }
   function hideTip() {
     tip.classList.remove("on");
   }
+  // Browser title tips sit under the pointer. Use the offset tip instead.
+  document.addEventListener("mouseover", (ev) => {
+    const el = ev.target && ev.target.closest && ev.target.closest("[title]");
+    if (!el || !el.getAttribute("title")) return;
+    el.dataset.tip = el.getAttribute("title");
+    el.removeAttribute("title");
+    showTip([el.dataset.tip], ev.clientX, ev.clientY);
+  });
+  document.addEventListener("mousemove", (ev) => {
+    const el = ev.target && ev.target.closest && ev.target.closest("[data-tip]");
+    if (!el || !el.dataset.tip) return;
+    showTip([el.dataset.tip], ev.clientX, ev.clientY);
+  });
+  document.addEventListener("mouseout", (ev) => {
+    const el = ev.target && ev.target.closest && ev.target.closest("[data-tip]");
+    if (!el || (ev.relatedTarget && el.contains(ev.relatedTarget))) return;
+    if (el.dataset.tip) el.setAttribute("title", el.dataset.tip);
+    delete el.dataset.tip;
+    hideTip();
+  });
   function tipOn(node, lines) {
     node.addEventListener("mousemove", (ev) => {
       try {

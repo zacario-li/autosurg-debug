@@ -2,29 +2,25 @@
 
 **English** | [简体中文](README.zh-cn.md)
 
-AutoSurg Debug is a VS Code / Cursor extension for managing and debugging AutoSurg Compute modules and the Orchestrator.
+AutoSurg Debug is a VS Code / Cursor extension for debugging AutoSurg Compute modules and the Orchestrator. Stop, restart, log filters, request traces, and the analysis agent live in the system console. This extension stops the process on a source line and shows the data at that breakpoint.
 
 ## Features
 
-- Reads the module manifest from `system/config/modules.yaml`
-- Shows Compute, Orchestrator, and infrastructure modules in a sidebar view, with one child row per live Compute replica (`stereo#0`) showing pid, worker generation and last crash
-- Displays module runtime status and Compute replica counts
-- Start, stop, and restart modules; clone, scale, and stop individual replicas of an LB-backed Compute
+- Sidebar of debug targets from `system/config/modules.yaml`: Compute, each live replica (`stereo#0` with pid and generation), and Orchestrator. A row shows whether it is running and, once attached, the pid and the file:line where it is paused
 - Green **Hot-Attach**: hot-inject debugpy into a running Compute, replica, or Orchestrator while keeping process state
-- Orange **Restart-Attach**: restart a Compute, then attach (clears init state)
-- Attach to all enabled Compute modules at once
+- Orange **Restart-Attach**: restart a Compute, then attach (clears init state). This is the only lifecycle action the sidebar starts
+- **Clone for debug** on a multi-replica Compute, so a breakpoint is not routed to whichever replica the load balancer picks
+- Attach to all enabled Compute modules at once, each session named with its pid and replica key
 - One-click debugging of the full system: Orchestrator in the main process plus all Compute modules
-- One-click Orchestrator debug session (launches `main.py` when the system is not running)
-- Automatic allocation of free debugpy ports, preferring each module's conventional `launch.json` port
-- Checks YAML syntax, duplicate keys, dependency references, and path presets, then asks the framework itself (`python -m autosurg.runtime.module_registry`) whether the config is loadable
-- `AutoSurg: Show Crashes` opens the crash bundles the running system recorded (reason, exit code, OOM flag, stderr tail, last request) without needing the log directory locally
-- `AutoSurg: Query Module Logs` filters the structured event log by level and `request_id` over the ControlPlane
-- A crash notifies while you are in the editor, with the reason and the last stderr line already in the toast
-- Right-click Tensor / Mat image inspection while paused at a breakpoint, with slicing, pseudo-color, and a pixel probe
-- Interactive 3D point cloud viewer: `.ply` files, `(N, 2..7)` tensors, and Open3D / trimesh clouds, with a force-cloud command
-- Live system log tail (`AutoSurg: Show System Log Stream`) with backfill, auto-reconnect, and `rid=` request correlation
-- Monitor dashboard: live stream/module telemetry plus a cross-process watch list of arbitrary expressions captured whenever any attached process pauses
-- 3D point cloud viewer (WebGL): auto-detects `(N, 3..7)` tensors, Open3D / trimesh clouds, and `.ply` files, with orbit camera, RGB/intensity/height coloring, and point picking
+- **Debug Latest Failure**: open the newest crash traceback (or the newest error stack), set a breakpoint on the workspace line, and offer Hot-Attach
+- **Break on Action**: breakpoint on `def _handle_<action>` in `compute_<module>.py`, then Hot-Attach
+- Dummy-Attach for one Compute with no Gateway, Orchestrator, or camera, plus **Send Request**
+- Right-click Tensor / Mat image inspection while paused, with slicing, pseudo-color, and a pixel probe
+- Point clouds: `.ply` files, `(N, 2..7)` tensors, and Open3D / trimesh clouds
+- **Watches** view: expressions captured whenever the debug session pauses. If the paused frame has a `request` dict, the target row shows its `action` and `request_id`
+- A crash toast offers **Debug This Frame**
+
+Log tail, log query, the log-analysis panel, the monitor dashboard, and start/stop/restart remain in the Command Palette. The console is the better place for those.
 
 Debug ports are preferredly hot-injected into running workers or the `main.py` process via ControlPlane `start_debug`; no `AUTOSURG_DEBUG_PORT` configuration is needed in `modules.yaml`. Each Compute row in the sidebar has two debug buttons: the green plug is Hot-Attach, the orange cycle arrow is Restart-Attach. Orchestrator rows also have a green Hot-Attach; since all Orchestrators share the single `main.py` process, only one main-process debug session is created.
 
@@ -195,8 +191,7 @@ Clouds larger than 150k points are uniformly downsampled for transfer; statistic
 
 ## Monitor Dashboard
 
-`AutoSurg: Open Monitor Panel` (dashboard icon in the sidebar title) opens a
-general-purpose watch dashboard:
+`AutoSurg: Open Monitor Panel` stays in the Command Palette. Pause-time expressions live in the sidebar **Watches** view. The panel is still a general-purpose dashboard:
 
 - **Streams · live** — fps (with sparkline), frame number, and network latency per image stream, polled from the system WebUI every ~2.5 s. No debugger required.
 - **Modules** — running / restarting / stopped chips for every module at a glance.
@@ -231,7 +226,7 @@ again to reconnect.
 
 ## Validating Configuration
 
-Click the validate button at the top of the AutoSurg module view, or run:
+Run from the Command Palette:
 
 `AutoSurg: Validate Configuration`
 
@@ -241,7 +236,7 @@ Results are shown in the Problems pane. Two checkers contribute: the extension's
 
 `AutoSurg: Show Crashes` lists the crash bundles the running supervisor recorded and opens the one you pick as a readable document: reason, exit code / signal, OOM flag, auto-restart state, the last request the worker was serving, and the stderr tail - followed by the raw bundle. Because the query goes over the ControlPlane, it works when `system/log/` lives on the GPU box and not on your laptop. If the bundle's `stderr_path` is reachable locally it is opened too; otherwise the path is offered for copying so you can `scp` it.
 
-The same detail arrives unasked: `module:crashed` is published on the system event bus, the extension relays it, and the toast carries reason, exit code, OOM and the last stderr line with **Open Crash Bundle** / **Show Module Logs** / **Copy Summary** buttons. So a worker that dies while you are editing another file lands in front of you instead of being discovered when the next request times out.
+The same detail arrives unasked: `module:crashed` is published on the system event bus, and the toast carries reason, exit code, OOM and the last stderr line with **Debug This Frame** / **Copy Summary**. Debug This Frame opens the traceback line in the workspace and offers Hot-Attach.
 
 `AutoSurg: Query Module Logs` is the log-directory-free equivalent of grepping: it filters the structured event log by level and optional `request_id` (a replica row filters to that replica) and opens the result as a document, which is what you want after a crash - the surviving process's log lines around the death, not a terminal scrollback.
 

@@ -2,29 +2,25 @@
 
 [English](README.md) | **简体中文**
 
-AutoSurg Debug 是用于管理和调试 AutoSurg Compute 模块及 Orchestrator 的 VS Code/Cursor 插件。
+AutoSurg Debug 是用于调试 AutoSurg Compute 模块及 Orchestrator 的 VS Code/Cursor 插件。启停、日志过滤、请求追踪和智能体分析在系统 Console 里完成。这个插件负责把进程停在源码行上，并在断点处看数据。
 
 ## 功能
 
-- 从 `system/config/modules.yaml` 读取模块清单
-- 在侧边栏显示 Compute、Orchestrator 和基础设施模块；跑在 LB 后的 Compute 会展开成一副本一行（`stereo#0`），带 pid、worker generation 和最后一次崩溃
-- 显示模块运行状态和 Compute replica 数量
-- 启动、停止和重启模块；还能给 LB 型 Compute 克隆 / 扩缩 / 单独停掉某个副本
+- 侧边栏是调试目标，清单来自 `system/config/modules.yaml`：Compute、每个存活副本（`stereo#0`，带 pid 和 generation）和 Orchestrator。行上显示是否在运行；附加上之后显示 pid，以及暂停处的文件和行号
 - 绿色 **Hot-Attach**：对已运行 Compute、副本或 Orchestrator 热插 debugpy，保留进程状态
-- 橙色 **Restart-Attach**：重启 Compute 再附加（会清空 init 状态）
-- 一次附加所有已启用的 Compute 模块
-- 一键调试完整系统，包括主进程中的 Orchestrator 和所有 Compute
-- 一键启动 Orchestrator 调试会话（系统未运行时 launch `main.py`）
-- 自动分配空闲的 debugpy 端口，优先用模块在 `launch.json` 里的约定端口
-- 检查 YAML 语法、重复键、依赖引用和 path preset，然后让框架自己跑一次 `python -m autosurg.runtime.module_registry` 确认配置能加载
-- `AutoSurg: Show Crashes` 直接读运行中系统里的 crash bundle（原因、退出码、OOM、stderr 尾部、最后一个请求），本地没日志目录也能用
-- `AutoSurg: Query Module Logs` 走 ControlPlane 按级别和 `request_id` 过滤结构化日志
-- 崩溃会主动弹通知，通知里已经带上原因和 stderr 最后一行
-- 调试暂停时右键查看 Tensor / Mat 图像，支持切片、伪彩色和像素探针
-- 交互式 3D 点云查看器：`.ply` 文件、`(N, 2..7)` 张量与 Open3D / trimesh 点云，并提供强制点云命令
-- 实时 tail 系统日志流（`AutoSurg: Show System Log Stream`），支持回填、自动重连和 `rid=` 请求链串联
-- 监控总览面板：实时流/模块遥测 + 跨进程任意表达式监控列表（目标进程暂停时自动采集）
-- WebGL 3D 点云查看：自动识别 `(N, 3..7)` 张量、Open3D / trimesh 点云和 `.ply` 文件，支持轨道旋转、RGB / 强度 / 高度着色和逐点拾取
+- 橙色 **Restart-Attach**：重启 Compute 再附加（会清空 init 状态）。这是侧边栏里唯一会改生命周期的动作
+- 多副本 Compute 上的 **Clone for debug**：避免断点被 LB 送到另一个空闲副本
+- 一次附加所有已启用的 Compute，每个会话名字里带 pid 和副本键
+- 一键调试完整系统：主进程里的 Orchestrator，加上所有 Compute
+- **调试最近一次失败**：打开最新 crash 的 traceback（没有的话用最新错误栈），在工作区那一行下断点，并提示 Hot-Attach
+- **在 Action 上下断点**：断在 `compute_<module>.py` 的 `def _handle_<action>`，然后 Hot-Attach
+- Dummy-Attach：不启 Gateway、Orchestrator 和相机，单独调试一个 Compute，再用 **Send Request** 打进 action
+- 暂停时右键查看 Tensor / Mat，支持切片、伪彩色和像素探针
+- 点云：`.ply`、`(N, 2..7)` 张量、Open3D / trimesh
+- **监视**视图：调试会话暂停时采集表达式。暂停帧里如果有 `request` 字典，目标行会标出 `action` 和 `request_id`
+- 崩溃通知提供 **Debug This Frame**
+
+日志流、日志查询、日志分析面板、监控面板，以及启动 / 停止 / 重启仍留在命令面板里。看日志和做分析用 Console。
 
 调试端口优先通过 ControlPlane `start_debug` 热插到已运行的 worker 或 `main.py` 主进程，不需要在 `modules.yaml` 中配置 `AUTOSURG_DEBUG_PORT`。侧边栏 Compute 行有两个调试按钮：绿色插头为 Hot-Attach，橙色循环箭头为 Restart-Attach。Orchestrator 行同样有绿色 Hot-Attach；所有 Orchestrator 共享 `main.py` 进程，因此只会产生一个主进程调试会话。
 
@@ -192,7 +188,7 @@ Orchestrator 与 Supervisor 运行在同一个 `main.py` 进程中。对任意�
 
 ## 监控面板
 
-`AutoSurg: Open Monitor Panel`（侧边栏标题栏的仪表盘图标）打开通用监控面板：
+`AutoSurg: Open Monitor Panel` 留在命令面板里。暂停时采集表达式的地方是侧边栏的**监视**视图。这个面板仍然是一块总览：
 
 - **Streams · live**：每路图像流的 fps（带迷你曲线）、帧号、网络延迟，约 2.5s 轮询系统 WebUI，不需要调试器。
 - **Modules**：全部模块 running / restarting / stopped 一眉状态卡片。
@@ -209,7 +205,7 @@ Orchestrator 与 Supervisor 运行在同一个 `main.py` 进程中。对任意�
 
 ## 配置检查
 
-点击 AutoSurg 模块视图顶部的检查按钮，或者执行：
+在命令面板执行：
 
 `AutoSurg: Validate Configuration`
 
@@ -219,7 +215,7 @@ Orchestrator 与 Supervisor 运行在同一个 `main.py` 进程中。对任意�
 
 `AutoSurg: Show Crashes` 列出运行中 supervisor 记录的 crash bundle，选中后打开成一份可读文档：原因、退出码 / 信号、OOM 标记、auto-restart 状态、崩之前在服哪个请求、stderr 尾部，后面跟原始 bundle。查询走 ControlPlane，所以 `system/log/` 在 GPU 机上、本地没挂载时照样能用。`stderr_path` 本地可读时会直接帮你打开，否则把路径复制出来方便 `scp`。
 
-同样的信息也会主动送上门：`module:crashed` 会发到系统 event bus，插件收到后弹通知，内容含原因、退出码、OOM 和 stderr 最后一行，带 **Open Crash Bundle** / **Show Module Logs** / **Copy Summary** 三个按钮。所以你在改其他文件时 worker 挂了，会当场知道，而不是等下一个请求超时才发现。
+同样的信息也会主动送上门：`module:crashed` 会发到系统 event bus，插件弹通知，内容含原因、退出码、OOM 和 stderr 最后一行，按钮是 **Debug This Frame** / **Copy Summary**。Debug This Frame 会打开 traceback 对应的工作区行，并提示 Hot-Attach。
 
 `AutoSurg: Query Module Logs` 是不依赖本地日志目录的 grep：按级别和可选 `request_id` 过滤结构化事件日志（在复例行上就只看该副本），结果以文档打开。崩溃后你需要的正是这种“看还活着的进程在崩溃前后做了什么”的能力，而不是一个 terminal 历史缓存。
 

@@ -926,6 +926,14 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
     (event) => {
       event.preventDefault();
       if (cloud.active) {
+        if (cloud.backend === "canvas") {
+          const factor = event.deltaY < 0 ? 1 / 1.12 : 1.12;
+          cloud.dist = Math.min(
+            cloud.fitDist * 40,
+            Math.max(cloud.fitDist / 80, cloud.dist * factor),
+          );
+          renderCloud();
+        }
         return;
       }
       if (!state.width) {
@@ -949,6 +957,23 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
   stageEl.addEventListener("pointerdown", (event) => {
     if (cloud.active) {
+      if (cloud.backend === "canvas" && event.button !== 0 && event.button !== 1 && event.button !== 2) {
+        return;
+      }
+      if (cloud.backend === "canvas") {
+        cloud.drag = {
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          button: event.button,
+          shift: event.shiftKey,
+          yaw: cloud.yaw,
+          pitch: cloud.pitch,
+          panX: cloud.panX,
+          panY: cloud.panY,
+        };
+        stageEl.setPointerCapture(event.pointerId);
+      }
       return;
     }
     if (event.button !== 0) {
@@ -962,6 +987,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   });
   stageEl.addEventListener("pointerup", (event) => {
     if (cloud.active) {
+      if (cloud.drag && cloud.drag.id === event.pointerId) {
+        cloud.drag = null;
+      }
       return;
     }
     if (state.dragging && !state.dragMoved) {
@@ -985,9 +1013,37 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   });
   stageEl.addEventListener("pointercancel", () => {
     state.dragging = false;
+    cloud.drag = null;
   });
+  glcv.addEventListener("contextmenu", (event) => {
+    if (cloud.backend === "canvas") {
+      event.preventDefault();
+    }
+  });
+  // Keep the box off the pointer. The hotspot is the arrow tip; the cursor
+  // body hangs down-right, so the gap is on that side, including after a flip.
+  function placeClearOfPointer(el, clientX, clientY, box) {
+    const gapX = 22;
+    const gapY = 26;
+    const w = el.offsetWidth || 140;
+    const h = el.offsetHeight || 24;
+    let left = clientX - box.left + gapX;
+    let top = clientY - box.top + gapY;
+    if (left + w > box.width - 4) {
+      left = Math.max(4, clientX - box.left - w - gapX);
+    }
+    if (top + h > box.height - 4) {
+      top = Math.max(4, clientY - box.top - h - gapY);
+    }
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  }
+
   stageEl.addEventListener("pointermove", (event) => {
     if (cloud.active) {
+      if (cloud.backend === "canvas") {
+        moveCanvasCloud(event);
+      }
       return;
     }
     if (state.dragging) {
@@ -1008,13 +1064,12 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
     }
     const rect = stageEl.getBoundingClientRect();
     tip.hidden = false;
-    tip.style.left = event.clientX - rect.left + 12 + "px";
-    tip.style.top = event.clientY - rect.top + 12 + "px";
     if (state.payload.format === "grid") {
       const col = Math.floor((pixel.dx - GAP) / ((state.payload.cellW || 1) + GAP));
       const row = Math.floor((pixel.dy - GAP) / ((state.payload.cellH || 1) + GAP));
       const index = row * (state.payload.gridCols || 1) + col;
       tip.textContent = index >= 0 && index < (state.payload.shownChannels || 0) ? "ch " + index : "";
+      placeClearOfPointer(tip, event.clientX, event.clientY, rect);
       return;
     }
     const orig = toTensorCoord(pixel.dx, pixel.dy);
@@ -1031,6 +1086,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
         vscode.postMessage({ type: "probe", x: orig.x, y: orig.y });
       }, 40);
     }
+    placeClearOfPointer(tip, event.clientX, event.clientY, rect);
   });
   stageEl.addEventListener("pointerleave", () => {
     tip.hidden = true;
@@ -1155,6 +1211,16 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
     movePending: false,
     picked: -1,
     fov: 52,
+    backend: "",
+    ctx2d: null,
+    colors: null,
+    yaw: 0,
+    pitch: 0.38,
+    dist: 1,
+    panX: 0,
+    panY: 0,
+    drag: null,
+    screen: null,
   };
 
   function upIndex() {
@@ -1191,16 +1257,34 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
     return cloud.sprite;
   }
 
-  function ensureThree() {
-    if (cloud.renderer) {
+  function ensureCloudView() {
+    if (cloud.renderer || cloud.ctx2d) {
       return true;
     }
+    if (tryWebGL()) {
+      return true;
+    }
+    if (tryCanvas2d()) {
+      return true;
+    }
+    showOverlay(
+      "WebGL could not be initialized, and the canvas fallback also failed.",
+    );
+    return false;
+  }
+
+  function tryWebGL() {
     try {
-      cloud.renderer = new THREE.WebGLRenderer({ canvas: glcv, antialias: true });
+      cloud.renderer = new THREE.WebGLRenderer({
+        canvas: glcv,
+        antialias: true,
+        failIfMajorPerformanceCaveat: false,
+      });
     } catch (error) {
-      showOverlay("WebGL could not be initialized: " + String(error));
+      cloud.renderer = null;
       return false;
     }
+    cloud.backend = "webgl";
     cloud.renderer.setClearColor(0x101418, 1);
     cloud.scene = new THREE.Scene();
     cloud.camera = new THREE.PerspectiveCamera(cloud.fov, 1, 0.01, 1000);
@@ -1238,6 +1322,319 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
       cloud.picked = -1;
     });
     return true;
+  }
+
+  function tryCanvas2d() {
+    const ctx2d = glcv.getContext("2d", { alpha: false });
+    if (!ctx2d) {
+      return false;
+    }
+    cloud.ctx2d = ctx2d;
+    cloud.backend = "canvas";
+    const dirLen = Math.hypot(0.8, 0.95, 0.5);
+    cloud.yaw = Math.atan2(-0.95, 0.8);
+    cloud.pitch = Math.asin(0.5 / dirLen);
+    cloud.panX = 0;
+    cloud.panY = 0;
+    return true;
+  }
+
+  function canvasFrame() {
+    const cp = Math.cos(cloud.pitch);
+    const sp = Math.sin(cloud.pitch);
+    const cy = Math.cos(cloud.yaw);
+    const sy = Math.sin(cloud.yaw);
+    const dir = [cp * cy, cp * sy, sp];
+    const forward = [-dir[0], -dir[1], -dir[2]];
+    // right = world up (0, 0, 1) × forward
+    let right = [-forward[1], forward[0], 0];
+    let rl = Math.hypot(right[0], right[1], right[2]);
+    if (rl < 1e-6) {
+      right = [1, 0, 0];
+      rl = 1;
+    }
+    right = [right[0] / rl, right[1] / rl, right[2] / rl];
+    const up = [
+      forward[1] * right[2] - forward[2] * right[1],
+      forward[2] * right[0] - forward[0] * right[2],
+      forward[0] * right[1] - forward[1] * right[0],
+    ];
+    const target = [
+      right[0] * cloud.panX + up[0] * cloud.panY,
+      right[1] * cloud.panX + up[1] * cloud.panY,
+      right[2] * cloud.panX + up[2] * cloud.panY,
+    ];
+    const eye = [
+      target[0] + cloud.dist * dir[0],
+      target[1] + cloud.dist * dir[1],
+      target[2] + cloud.dist * dir[2],
+    ];
+    return { eye, forward, right, up, target };
+  }
+
+  function projectLocal(frame, x, y, z, width, height, tanHalf, aspect) {
+    const dx = x - frame.eye[0];
+    const dy = y - frame.eye[1];
+    const dz = z - frame.eye[2];
+    const cx = dx * frame.right[0] + dy * frame.right[1] + dz * frame.right[2];
+    const cy = dx * frame.up[0] + dy * frame.up[1] + dz * frame.up[2];
+    const cz = dx * frame.forward[0] + dy * frame.forward[1] + dz * frame.forward[2];
+    if (cz <= 1e-4) {
+      return null;
+    }
+    const ndcX = cx / cz / (tanHalf * aspect);
+    const ndcY = cy / cz / tanHalf;
+    return [(ndcX * 0.5 + 0.5) * width, (1 - (ndcY * 0.5 + 0.5)) * height, cz];
+  }
+
+  function paintCanvasCloud() {
+    const ctx2d = cloud.ctx2d;
+    const width = glcv.width;
+    const height = glcv.height;
+    if (!ctx2d || width < 2 || height < 2 || !cloud.local) {
+      return;
+    }
+    ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+    ctx2d.fillStyle = "#101418";
+    ctx2d.fillRect(0, 0, width, height);
+    const image = ctx2d.getImageData(0, 0, width, height);
+    const data = image.data;
+    const depth = new Float32Array(width * height);
+    depth.fill(1e30);
+    const frame = canvasFrame();
+    const tanHalf = Math.tan((cloud.fov * Math.PI) / 360);
+    const aspect = width / height;
+    const radius = Math.max(0, Math.round(Number(ptSizeInput.value) * 0.5));
+    const colors = cloud.colors || cloudDisplayColors();
+    cloud.colors = colors;
+    const local = cloud.local;
+    const n = cloud.n;
+    if (!cloud.screen || cloud.screen.length !== n * 2) {
+      cloud.screen = new Float32Array(n * 2);
+    }
+    const screen = cloud.screen;
+    for (let i = 0; i < n; i++) {
+      const x = local[i * 3];
+      const y = local[i * 3 + 1];
+      const z = local[i * 3 + 2];
+      if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
+        screen[i * 2] = -1;
+        screen[i * 2 + 1] = -1;
+        continue;
+      }
+      const projected = projectLocal(frame, x, y, z, width, height, tanHalf, aspect);
+      if (!projected) {
+        screen[i * 2] = -1;
+        screen[i * 2 + 1] = -1;
+        continue;
+      }
+      const sx = projected[0];
+      const sy = projected[1];
+      const sz = projected[2];
+      screen[i * 2] = sx;
+      screen[i * 2 + 1] = sy;
+      const red = Math.round(Math.min(255, Math.max(0, colors[i * 3] * 255)));
+      const green = Math.round(Math.min(255, Math.max(0, colors[i * 3 + 1] * 255)));
+      const blue = Math.round(Math.min(255, Math.max(0, colors[i * 3 + 2] * 255)));
+      const ix0 = Math.round(sx);
+      const iy0 = Math.round(sy);
+      for (let oy = -radius; oy <= radius; oy++) {
+        const yy = iy0 + oy;
+        if (yy < 0 || yy >= height) {
+          continue;
+        }
+        for (let ox = -radius; ox <= radius; ox++) {
+          const xx = ix0 + ox;
+          if (xx < 0 || xx >= width) {
+            continue;
+          }
+          const index = yy * width + xx;
+          if (sz < depth[index]) {
+            depth[index] = sz;
+            const pixel = index * 4;
+            data[pixel] = red;
+            data[pixel + 1] = green;
+            data[pixel + 2] = blue;
+            data[pixel + 3] = 255;
+          }
+        }
+      }
+    }
+    ctx2d.putImageData(image, 0, 0);
+    strokeCanvasBox(ctx2d, frame, width, height, tanHalf, aspect);
+    zoomEl.textContent =
+      Math.max(1, Math.round((cloud.fitDist / Math.max(1e-6, cloud.dist)) * 100)) + "%";
+  }
+
+  function strokeCanvasBox(ctx2d, frame, width, height, tanHalf, aspect) {
+    const lo = cloud.localMin;
+    const hi = cloud.localMax;
+    const pad = 0.03;
+    const l = [
+      lo[0] - (hi[0] - lo[0]) * pad,
+      lo[1] - (hi[1] - lo[1]) * pad,
+      lo[2] - (hi[2] - lo[2]) * pad,
+    ];
+    const h = [
+      hi[0] + (hi[0] - lo[0]) * pad,
+      hi[1] + (hi[1] - lo[1]) * pad,
+      hi[2] + (hi[2] - lo[2]) * pad,
+    ];
+    const colors = ["#d95959", "#66cc66", "#668cf2"];
+    ctx2d.lineWidth = 1;
+    for (let axis = 0; axis < 3; axis++) {
+      const o1 = (axis + 1) % 3;
+      const o2 = (axis + 2) % 3;
+      ctx2d.strokeStyle = colors[axis];
+      ctx2d.beginPath();
+      for (const s1 of [l[o1], h[o1]]) {
+        for (const s2 of [l[o2], h[o2]]) {
+          const a = [0, 0, 0];
+          const b = [0, 0, 0];
+          a[axis] = l[axis];
+          b[axis] = h[axis];
+          a[o1] = s1;
+          b[o1] = s1;
+          a[o2] = s2;
+          b[o2] = s2;
+          const pa = projectLocal(frame, a[0], a[1], a[2], width, height, tanHalf, aspect);
+          const pb = projectLocal(frame, b[0], b[1], b[2], width, height, tanHalf, aspect);
+          if (!pa || !pb) {
+            continue;
+          }
+          ctx2d.moveTo(pa[0], pa[1]);
+          ctx2d.lineTo(pb[0], pb[1]);
+        }
+      }
+      ctx2d.stroke();
+    }
+  }
+
+  function moveCanvasCloud(event) {
+    if (cloud.drag && cloud.drag.id === event.pointerId) {
+      const dx = event.clientX - cloud.drag.x;
+      const dy = event.clientY - cloud.drag.y;
+      const pan = cloud.drag.button !== 0 || cloud.drag.shift || event.shiftKey;
+      if (pan) {
+        const rect = glcv.getBoundingClientRect();
+        const worldPerPixel =
+          (2 * Math.tan((cloud.fov * Math.PI) / 360) * cloud.dist) / Math.max(1, rect.height);
+        cloud.panX = cloud.drag.panX - dx * worldPerPixel;
+        cloud.panY = cloud.drag.panY + dy * worldPerPixel;
+      } else {
+        cloud.yaw = cloud.drag.yaw - dx * 0.005;
+        const limit = Math.PI / 2 - 0.02;
+        cloud.pitch = Math.max(-limit, Math.min(limit, cloud.drag.pitch + dy * 0.005));
+      }
+      renderCloud();
+      return;
+    }
+    pickCanvas(event);
+  }
+
+  function pickCanvas(event) {
+    if (!cloud.screen || !cloud.n) {
+      return;
+    }
+    const rect = glcv.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) {
+      return;
+    }
+    const sx = ((event.clientX - rect.left) / rect.width) * glcv.width;
+    const sy = ((event.clientY - rect.top) / rect.height) * glcv.height;
+    const limit = (Number(ptSizeInput.value) + 6) * (glcv.height / rect.height);
+    const limit2 = limit * limit;
+    let best = -1;
+    let bestD = limit2;
+    const screen = cloud.screen;
+    for (let i = 0; i < cloud.n; i++) {
+      const px = screen[i * 2];
+      const py = screen[i * 2 + 1];
+      if (px < 0) {
+        continue;
+      }
+      const d = (px - sx) * (px - sx) + (py - sy) * (py - sy);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    if (best < 0) {
+      tip.hidden = true;
+      cloud.picked = -1;
+      return;
+    }
+    showPointTip(best, event);
+  }
+
+  function showPointTip(index, event) {
+    cloud.picked = index;
+    const stage = stageRect();
+    tip.hidden = false;
+    const x = cloud.xyz[index * 3];
+    const y = cloud.xyz[index * 3 + 1];
+    const z = cloud.xyz[index * 3 + 2];
+    const bits = [
+      "#" + index,
+      "(" + formatNumber(x) + ", " + formatNumber(y) + ", " + formatNumber(z) + ")",
+    ];
+    if (cloud.rgb) {
+      bits.push(
+        "rgb(" +
+          Math.round(cloud.rgb[index * 3]) +
+          "," +
+          Math.round(cloud.rgb[index * 3 + 1]) +
+          "," +
+          Math.round(cloud.rgb[index * 3 + 2]) +
+          ")",
+      );
+    }
+    if (cloud.inten) {
+      bits.push("i=" + formatNumber(cloud.inten[index]));
+    }
+    tip.textContent = bits.join("  ");
+    placeClearOfPointer(tip, event.clientX, event.clientY, stage);
+  }
+
+  const uiTip = document.getElementById("uitip");
+  if (uiTip) {
+    const viewport = () => ({
+      left: 0,
+      top: 0,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
+    document.addEventListener("mouseover", (event) => {
+      const el = event.target && event.target.closest && event.target.closest("[title]");
+      if (!el || !el.getAttribute("title")) {
+        return;
+      }
+      el.dataset.tip = el.getAttribute("title");
+      el.removeAttribute("title");
+      uiTip.hidden = false;
+      uiTip.textContent = el.dataset.tip;
+      placeClearOfPointer(uiTip, event.clientX, event.clientY, viewport());
+    });
+    document.addEventListener("mousemove", (event) => {
+      const el = event.target && event.target.closest && event.target.closest("[data-tip]");
+      if (!el || !el.dataset.tip) {
+        return;
+      }
+      uiTip.hidden = false;
+      uiTip.textContent = el.dataset.tip;
+      placeClearOfPointer(uiTip, event.clientX, event.clientY, viewport());
+    });
+    document.addEventListener("mouseout", (event) => {
+      const el = event.target && event.target.closest && event.target.closest("[data-tip]");
+      if (!el || (event.relatedTarget && el.contains(event.relatedTarget))) {
+        return;
+      }
+      if (el.dataset.tip) {
+        el.setAttribute("title", el.dataset.tip);
+      }
+      delete el.dataset.tip;
+      uiTip.hidden = true;
+    });
   }
 
   function disposeCloudObjects() {
@@ -1393,6 +1790,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function rebuildPoints() {
+    if (cloud.ctx2d) {
+      cloud.colors = cloudDisplayColors();
+      renderCloud();
+      return;
+    }
     if (!cloud.renderer) {
       return;
     }
@@ -1407,6 +1809,14 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function recolorCloud() {
+    if (cloud.backend === "canvas") {
+      if (!cloud.active) {
+        return;
+      }
+      cloud.colors = cloudDisplayColors();
+      renderCloud();
+      return;
+    }
     if (!cloud.active || !cloud.points) {
       return;
     }
@@ -1417,6 +1827,10 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function applyPointSize() {
+    if (cloud.backend === "canvas") {
+      renderCloud();
+      return;
+    }
     if (!cloud.material) {
       return;
     }
@@ -1426,7 +1840,14 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function renderCloud() {
-    if (!cloud.renderer || !cloud.active || !cloud.points) {
+    if (!cloud.active) {
+      return;
+    }
+    if (cloud.backend === "canvas") {
+      paintCanvasCloud();
+      return;
+    }
+    if (!cloud.renderer || !cloud.points) {
       return;
     }
     cloud.renderer.setPixelRatio(window.devicePixelRatio || 1);
@@ -1437,7 +1858,23 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function resizeCloud() {
-    if (!cloud.renderer || !cloud.active) {
+    if (!cloud.active) {
+      return;
+    }
+    if (cloud.backend === "canvas") {
+      const rect = stageRect();
+      if (rect.width < 2 || rect.height < 2) {
+        return;
+      }
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      glcv.width = Math.max(1, Math.floor(rect.width * dpr));
+      glcv.height = Math.max(1, Math.floor(rect.height * dpr));
+      glcv.style.width = rect.width + "px";
+      glcv.style.height = rect.height + "px";
+      renderCloud();
+      return;
+    }
+    if (!cloud.renderer) {
       return;
     }
     const rect = stageRect();
@@ -1451,6 +1888,18 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function fitCamera() {
+    if (cloud.backend === "canvas") {
+      const fovRad = (cloud.fov * Math.PI) / 180;
+      cloud.fitDist = (Math.max(1e-6, cloud.extent) * 1.15) / Math.tan(fovRad / 2);
+      cloud.dist = cloud.fitDist * Math.hypot(0.8, 0.95, 0.5);
+      const dirLen = Math.hypot(0.8, 0.95, 0.5);
+      cloud.yaw = Math.atan2(-0.95, 0.8);
+      cloud.pitch = Math.asin(0.5 / dirLen);
+      cloud.panX = 0;
+      cloud.panY = 0;
+      renderCloud();
+      return;
+    }
     if (!cloud.camera || !cloud.controls) {
       return;
     }
@@ -1468,7 +1917,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   }
 
   function fitCloud() {
-    if (cloud.renderer) {
+    if (cloud.renderer || cloud.ctx2d) {
       fitCamera();
     }
   }
@@ -1497,34 +1946,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
       cloud.picked = -1;
       return;
     }
-    const index = hits[0].index;
-    cloud.picked = index;
-    const stage = stageRect();
-    tip.hidden = false;
-    tip.style.left = event.clientX - stage.left + 12 + "px";
-    tip.style.top = event.clientY - stage.top + 12 + "px";
-    const x = cloud.xyz[index * 3];
-    const y = cloud.xyz[index * 3 + 1];
-    const z = cloud.xyz[index * 3 + 2];
-    const bits = [
-      "#" + index,
-      "(" + formatNumber(x) + ", " + formatNumber(y) + ", " + formatNumber(z) + ")",
-    ];
-    if (cloud.rgb) {
-      bits.push(
-        "rgb(" +
-          Math.round(cloud.rgb[index * 3]) +
-          "," +
-          Math.round(cloud.rgb[index * 3 + 1]) +
-          "," +
-          Math.round(cloud.rgb[index * 3 + 2]) +
-          ")",
-      );
-    }
-    if (cloud.inten) {
-      bits.push("i=" + formatNumber(cloud.inten[index]));
-    }
-    tip.textContent = bits.join("  ");
+    showPointTip(hits[0].index, event);
   }
 
   async function applyCloud(p) {
@@ -1590,7 +2012,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
     cloud.srcMax = max;
     cloud.center = center;
     cloud.extent = extent;
-    if (!ensureThree()) {
+    if (!ensureCloudView()) {
       return;
     }
     buildLocalPositions();
@@ -1601,6 +2023,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
     rebuildPoints();
     resizeCloud();
     fitCamera();
+    renderCloudStats(state.payload);
   }
 
   function renderCloudStats(p) {
@@ -1626,6 +2049,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
       ],
       ["Colors", c.rgb ? "RGB" : c.intensity ? "intensity" : "none"],
     ];
+    if (cloud.backend === "canvas") {
+      rows.push(["Renderer", "Canvas 2D (no WebGL)"]);
+    }
     statsEl.innerHTML = rows
       .map(function (row) {
         return "<dt>" + escapeHtml(row[0]) + "</dt><dd>" + escapeHtml(row[1]) + "</dd>";
@@ -1641,7 +2067,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   });
   cloudColorSel.addEventListener("change", () => recolorCloud());
   upAxisSel.addEventListener("change", () => {
-    if (!cloud.active || !cloud.renderer) {
+    if (!cloud.active || (!cloud.renderer && !cloud.ctx2d)) {
       return;
     }
     buildLocalPositions();

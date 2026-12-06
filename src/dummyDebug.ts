@@ -28,7 +28,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { parseDocument } from "yaml";
+import { loadAutosurgConfig } from "./configLoad";
 
 type JsonMap = Record<string, unknown>;
 
@@ -562,16 +562,14 @@ export class DummyDebugSessions implements vscode.Disposable {
   // ------------------------------------------------------------- resolution
 
   private async loadCatalog(): Promise<DummyCatalog> {
-    const text = await fs.promises.readFile(this.configPath, "utf8");
-    const raw = (parseDocument(text, { uniqueKeys: false }).toJS() ?? {}) as JsonMap;
-    const workspace = record<unknown>(raw.workspace);
+    const loaded = loadAutosurgConfig(this.configPath);
     return {
       systemDir: path.dirname(path.dirname(this.configPath)),
       configPath: this.configPath,
-      modules: record<YamlModule>(raw.modules),
-      sharedMemory: record<{ kind?: string }>(raw.shared_memory),
+      modules: loaded.modules as Record<string, YamlModule>,
+      sharedMemory: loaded.sharedMemory,
       computePackage:
-        String(workspace.compute_package ?? "compute").trim() || "compute",
+        String(loaded.workspace.compute_package ?? "compute").trim() || "compute",
     };
   }
 
@@ -1234,7 +1232,7 @@ function resolveModulePath(systemDir: string, declared: string): string {
  */
 const actionCache = new Map<string, string[]>();
 
-async function discoverActions(
+export async function discoverActions(
   systemDir: string,
   module: string,
   computePackage = "compute",

@@ -2,7 +2,7 @@
   "name": "autosurg-debug",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.4.1",
+  "version": "0.5.3",
   "publisher": "autosurg",
   "icon": "media/icon.png",
   "author": {
@@ -40,9 +40,12 @@
     "onView:autosurg.modules",
     "onLanguage:yaml",
     "onStartupFinished",
+    "onView:autosurg.watches",
     "onCommand:autosurg.visualizeTensor",
     "onCommand:autosurg.viewPly",
-    "onCommand:autosurg.attachDiagnostics"
+    "onCommand:autosurg.attachDiagnostics",
+    "onCommand:autosurg.debugLatestFailure",
+    "onCommand:autosurg.breakOnAction"
   ],
   "main": "./dist/extension.js",
   "scripts": {
@@ -54,7 +57,8 @@
     "test:webview": "esbuild test/webviewSmoke.ts --bundle --platform=node --outfile=.test/webviewSmoke.cjs --format=cjs && node .test/webviewSmoke.cjs",
     "test:dirs": "esbuild test/logDirDiscoverHarness.ts --bundle --platform=node --outfile=.test/logDirDiscoverHarness.cjs --format=cjs && node .test/logDirDiscoverHarness.cjs",
     "test:render": "esbuild test/renderGate.ts --bundle --platform=node --outfile=.test/renderGate.cjs --log-level=warning && node .test/renderGate.cjs",
-    "test:preview": "esbuild test/previewCapture.ts --bundle --platform=node --outfile=.test/previewCapture.cjs --log-level=warning && node .test/previewCapture.cjs && JSDOM_MODULES_DIR=${JSDOM_MODULES_DIR:-/tmp/jsdomtest/node_modules} node .test/previewCapture.cjs"
+    "test:preview": "esbuild test/previewCapture.ts --bundle --platform=node --outfile=.test/previewCapture.cjs --log-level=warning && node .test/previewCapture.cjs && JSDOM_MODULES_DIR=${JSDOM_MODULES_DIR:-/tmp/jsdomtest/node_modules} node .test/previewCapture.cjs",
+    "test:debug": "esbuild test/debugFocusHarness.ts --bundle --platform=node --outfile=.test/debugFocusHarness.cjs --format=cjs && node .test/debugFocusHarness.cjs"
   },
   "contributes": {
     "commands": [
@@ -120,6 +124,16 @@
         "icon": "$(debug-all)"
       },
       {
+        "command": "autosurg.debugLatestFailure",
+        "title": "%command.debugLatestFailure%",
+        "icon": "$(debug-stackframe)"
+      },
+      {
+        "command": "autosurg.breakOnAction",
+        "title": "%command.breakOnAction%",
+        "icon": "$(debug-breakpoint-data)"
+      },
+      {
         "command": "autosurg.start",
         "title": "%command.start%"
       },
@@ -170,7 +184,13 @@
       },
       {
         "command": "autosurg.watch",
-        "title": "%command.watch%"
+        "title": "%command.watch%",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "autosurg.watch.remove",
+        "title": "%command.watchRemove%",
+        "icon": "$(close)"
       },
       {
         "command": "autosurg.crashes",
@@ -220,9 +240,19 @@
         {
           "id": "autosurg.modules",
           "name": "%views.modules%"
+        },
+        {
+          "id": "autosurg.watches",
+          "name": "%views.watches%"
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "autosurg.watches",
+        "contents": "%viewsWelcome.watches%"
+      }
+    ],
     "submenus": [
       {
         "id": "autosurg.submenu.visualize",
@@ -232,29 +262,24 @@
     "menus": {
       "view/title": [
         {
-          "command": "autosurg.analyzeLogs",
+          "command": "autosurg.debugLatestFailure",
           "when": "view == autosurg.modules",
           "group": "navigation@0"
         },
         {
-          "command": "autosurg.attachDiagnostics",
-          "when": "view == autosurg.modules",
-          "group": "navigation@6"
-        },
-        {
-          "command": "autosurg.crashes",
-          "when": "view == autosurg.modules",
-          "group": "navigation@5"
-        },
-        {
-          "command": "autosurg.monitor",
+          "command": "autosurg.breakOnAction",
           "when": "view == autosurg.modules",
           "group": "navigation@1"
         },
         {
-          "command": "autosurg.openLogs",
+          "command": "autosurg.debugFullSystem",
           "when": "view == autosurg.modules",
-          "group": "navigation@5"
+          "group": "navigation@2"
+        },
+        {
+          "command": "autosurg.debugAllComputes",
+          "when": "view == autosurg.modules",
+          "group": "navigation@3"
         },
         {
           "command": "autosurg.refresh",
@@ -262,19 +287,14 @@
           "group": "navigation@4"
         },
         {
-          "command": "autosurg.validate",
+          "command": "autosurg.attachDiagnostics",
           "when": "view == autosurg.modules",
-          "group": "navigation@3"
+          "group": "navigation@5"
         },
         {
-          "command": "autosurg.debugAllComputes",
-          "when": "view == autosurg.modules",
-          "group": "navigation@2"
-        },
-        {
-          "command": "autosurg.debugFullSystem",
-          "when": "view == autosurg.modules",
-          "group": "navigation@1"
+          "command": "autosurg.watch",
+          "when": "view == autosurg.watches",
+          "group": "navigation@0"
         }
       ],
       "view/item/context": [
@@ -282,16 +302,6 @@
           "command": "autosurg.debugHot",
           "when": "view == autosurg.modules && viewItem =~ /autosurg\\.replica/",
           "group": "inline@1"
-        },
-        {
-          "command": "autosurg.moduleLogs",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|orchestrator|module|replica)/",
-          "group": "inline@2"
-        },
-        {
-          "command": "autosurg.replica.stop",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.replica/",
-          "group": "inline@3"
         },
         {
           "command": "autosurg.debugHot",
@@ -312,6 +322,16 @@
           "command": "autosurg.dummySend",
           "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/ && autosurg.dummyRunning",
           "group": "inline@4"
+        },
+        {
+          "command": "autosurg.replica.clone",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/",
+          "group": "inline@6"
+        },
+        {
+          "command": "autosurg.watch.remove",
+          "when": "view == autosurg.watches && viewItem == autosurg.watch",
+          "group": "inline"
         },
         {
           "command": "autosurg.debug",
@@ -349,44 +369,14 @@
           "group": "autosurgDummy@2"
         },
         {
-          "command": "autosurg.moduleLogs",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|orchestrator|module|replica)/",
-          "group": "autosurgLogs@1"
-        },
-        {
-          "command": "autosurg.crashes",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|module|replica)/",
-          "group": "autosurgLogs@2"
+          "command": "autosurg.breakOnAction",
+          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(compute|replica)/",
+          "group": "autosurgDebug@4"
         },
         {
           "command": "autosurg.replica.clone",
           "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/",
           "group": "autosurgReplicas@1"
-        },
-        {
-          "command": "autosurg.replica.scale",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.compute/",
-          "group": "autosurgReplicas@2"
-        },
-        {
-          "command": "autosurg.replica.stop",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.replica/",
-          "group": "autosurgReplicas@1"
-        },
-        {
-          "command": "autosurg.start",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(module|compute|orchestrator)\\.ok/",
-          "group": "autosurg@1"
-        },
-        {
-          "command": "autosurg.stop",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(module|compute|orchestrator)\\.ok/",
-          "group": "autosurg@2"
-        },
-        {
-          "command": "autosurg.restart",
-          "when": "view == autosurg.modules && viewItem =~ /autosurg\\.(module|compute|orchestrator)\\.ok/",
-          "group": "autosurg@3"
         }
       ],
       "debug/variables/context": [

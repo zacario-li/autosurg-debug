@@ -630,6 +630,13 @@ def _describe(obj):
         or type_name in ("ndarray", "memmap", "matrix", "Array", "EagerTensor", "UMat")
         or (shape is not None and hasattr(obj, "__array__") and len(shape) >= 1)
     )
+    ply = _ply_summary(obj)
+    if ply is not None:
+        # Raw PLY bytes (point_cloud_ply) have no ndarray shape. Report the
+        # vertex table so hover and auto cloud routing treat them as a cloud.
+        visual = True
+        shape = ply["shape"]
+        dtype = "ply"
     return {
         "ok": True,
         "visual": visual,
@@ -815,6 +822,254 @@ CLOUD_MIN_POINTS = 16
 CLOUD_MAX_POINTS = 150000
 CLOUD_PREVIEW_POINTS = 2000
 CLOUD_INLINE_LIMIT = 35000
+PLY_HEADER_SCAN = 65536
+
+# PLY scalar types. Multi-byte codes get an endian prefix at parse time.
+_PLY_SCALARS = {
+    "char": "i1",
+    "int8": "i1",
+    "uchar": "u1",
+    "uint8": "u1",
+    "short": "i2",
+    "int16": "i2",
+    "ushort": "u2",
+    "uint16": "u2",
+    "int": "i4",
+    "int32": "i4",
+    "uint": "u4",
+    "uint32": "u4",
+    "float": "f4",
+    "float32": "f4",
+    "double": "f8",
+    "float64": "f8",
+}
+_PLY_X = ("x", "X", "px")
+_PLY_Y = ("y", "Y", "py")
+_PLY_Z = ("z", "Z", "pz", "height")
+_PLY_R = ("red", "diffuse_red", "r")
+_PLY_G = ("green", "diffuse_green", "g")
+_PLY_B = ("blue", "diffuse_blue", "b")
+_PLY_I = ("intensity", "scalar_intensity", "i")
+
+
+def _ply_prefix(obj):
+    """First bytes of a buffer that might be a raw PLY payload."""
+    try:
+        if isinstance(obj, (bytes, bytearray)):
+            return bytes(obj[:8])
+        if isinstance(obj, memoryview):
+            return obj[:8].tobytes()
+        if type(obj).__name__ in ("ndarray", "memmap") and getattr(obj, "ndim", None) == 1:
+            if str(getattr(obj, "dtype", "")) == "uint8" and int(obj.size) >= 4:
+                return bytes(obj[:8])
+    except Exception:
+        return b""
+    return b""
+
+
+def _ply_magic(prefix):
+    return prefix.startswith(b"ply\n") or prefix.startswith(b"ply\r\n")
+
+
+def _ply_head(obj):
+    """Header window, without copying a multi-megabyte vertex body."""
+    try:
+        if isinstance(obj, (bytes, bytearray, memoryview)):
+            return bytes(obj[:PLY_HEADER_SCAN])
+        if type(obj).__name__ in ("ndarray", "memmap") and getattr(obj, "ndim", None) == 1:
+            if str(getattr(obj, "dtype", "")) == "uint8":
+                return bytes(obj[:PLY_HEADER_SCAN])
+    except Exception:
+        return b""
+    return b""
+
+
+def _ply_index(names, candidates):
+    for name in candidates:
+        try:
+            return names.index(name)
+        except ValueError:
+            continue
+    return -1
+
+
+def _ply_header(data):
+    """Parse a PLY header. ``data`` may be only the leading header window."""
+    end = data.find(b"end_header")
+    if end < 0:
+        raise ValueError("PLY header has no end_header")
+    after = end + len(b"end_header")
+    if data[after : after + 2] == b"\r\n":
+        body = after + 2
+    elif data[after : after + 1] in (b"\n", b"\r"):
+        body = after + 1
+    else:
+        body = after
+    text = data[:end].decode("latin1", "replace")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "ply":
+        raise ValueError("not a PLY payload")
+    fmt = None
+    count = 0
+    inside = False
+    saw = False
+    props = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("comment") or line.startswith("obj_info"):
+            continue
+        parts = line.split()
+        key = parts[0]
+        if key == "format" and len(parts) >= 2:
+            if parts[1] == "ascii":
+                fmt = "ascii"
+            elif parts[1] in ("binary_little_endian", "binary_big_endian"):
+                fmt = parts[1]
+            else:
+                raise ValueError("unsupported PLY format %s" % parts[1])
+        elif key == "element" and len(parts) >= 3:
+            inside = parts[1] == "vertex"
+            if inside:
+                saw = True
+                count = int(parts[2])
+            elif not saw:
+                raise ValueError("PLY element %s before vertex is not supported" % parts[1])
+        elif key == "property" and inside:
+            if len(parts) >= 2 and parts[1] == "list":
+                raise ValueError("PLY vertex list properties are not supported")
+            if len(parts) < 3:
+                raise ValueError("PLY property line is incomplete")
+            props.append({"name": parts[2], "type": parts[1]})
+    if fmt is None:
+        raise ValueError("PLY header has no format line")
+    if not saw:
+        raise ValueError("PLY file has no vertices")
+    return {
+        "format": fmt,
+        "count": count,
+        "properties": props,
+        "body": body,
+        "little": fmt != "binary_big_endian",
+    }
+
+
+def _ply_has_xyz(header):
+    names = [prop["name"] for prop in header["properties"]]
+    return (
+        _ply_index(names, _PLY_X) >= 0
+        and _ply_index(names, _PLY_Y) >= 0
+        and _ply_index(names, _PLY_Z) >= 0
+    )
+
+
+def _ply_summary(obj):
+    """Cheap PLY sniff used by hover and auto-routing. None when not a cloud."""
+    if not _ply_magic(_ply_prefix(obj)):
+        return None
+    head = _ply_head(obj)
+    if b"end_header" not in head:
+        return None
+    try:
+        header = _ply_header(head)
+    except Exception:
+        return None
+    if header["count"] < 1 or not _ply_has_xyz(header):
+        return None
+    names = [prop["name"] for prop in header["properties"]]
+    cols = 3
+    if (
+        _ply_index(names, _PLY_R) >= 0
+        and _ply_index(names, _PLY_G) >= 0
+        and _ply_index(names, _PLY_B) >= 0
+    ):
+        cols = 6
+    elif _ply_index(names, _PLY_I) >= 0:
+        cols = 4
+    return {"shape": [int(header["count"]), cols], "header": header}
+
+
+def _ply_bytes(obj):
+    """Full PLY buffer. Caller already confirmed the magic prefix."""
+    if isinstance(obj, bytes):
+        return obj
+    if isinstance(obj, (bytearray, memoryview)):
+        return bytes(obj)
+    return bytes(obj)
+
+
+def _ply_dtype(properties, little):
+    import numpy as np
+
+    endian = "<" if little else ">"
+    fields = []
+    for prop in properties:
+        code = _PLY_SCALARS.get(prop["type"])
+        if code is None:
+            raise ValueError("unsupported PLY property type %s" % prop["type"])
+        if not code.endswith("1"):
+            code = endian + code
+        fields.append((prop["name"], code))
+    return np.dtype(fields)
+
+
+def _read_ply_cloud(data, type_name):
+    """Return (points, rgb_or_none, type_name, dtype, device) from raw PLY bytes."""
+    import io
+
+    import numpy as np
+
+    header = _ply_header(data)
+    names = [prop["name"] for prop in header["properties"]]
+    ix = _ply_index(names, _PLY_X)
+    iy = _ply_index(names, _PLY_Y)
+    iz = _ply_index(names, _PLY_Z)
+    if min(ix, iy, iz) < 0:
+        raise ValueError("PLY vertex has no x/y/z properties")
+    ir = _ply_index(names, _PLY_R)
+    ig = _ply_index(names, _PLY_G)
+    ib = _ply_index(names, _PLY_B)
+    ii = _ply_index(names, _PLY_I)
+    has_rgb = ir >= 0 and ig >= 0 and ib >= 0
+    count = int(header["count"])
+    if count < 1:
+        raise ValueError("PLY file has no vertices")
+
+    if header["format"] == "ascii":
+        table = np.loadtxt(io.BytesIO(data[header["body"] :]), max_rows=count)
+        if getattr(table, "ndim", 0) == 1:
+            table = np.reshape(table, (1, -1))
+        if int(table.shape[0]) < 1 or int(table.shape[1]) <= max(ix, iy, iz):
+            raise ValueError("PLY ascii body has no parsable vertex rows")
+        xyz = np.column_stack([table[:, ix], table[:, iy], table[:, iz]])
+        if has_rgb:
+            rgb = np.column_stack([table[:, ir], table[:, ig], table[:, ib]])
+            return xyz, rgb, type_name, "ply", ""
+        if ii >= 0 and ii < int(table.shape[1]):
+            return np.column_stack([xyz, table[:, ii]]), None, type_name, "ply", ""
+        return xyz, None, type_name, "ply", ""
+
+    dtype = _ply_dtype(header["properties"], header["little"])
+    stride = int(dtype.itemsize)
+    start = int(header["body"])
+    need = count * stride
+    if start + need > len(data):
+        raise ValueError(
+            "PLY body is truncated (%d bytes needed, %d present)"
+            % (need, max(0, len(data) - start))
+        )
+    # Slice onto a fresh bytes object so the vertex record is aligned.
+    rec = np.frombuffer(data[start : start + need], dtype=dtype, count=count)
+
+    def column(index):
+        return np.asarray(rec[names[index]], dtype=np.float64)
+
+    xyz = np.column_stack([column(ix), column(iy), column(iz)])
+    if has_rgb:
+        rgb = np.column_stack([column(ir), column(ig), column(ib)])
+        return xyz, rgb, type_name, "ply", ""
+    if ii >= 0:
+        return np.column_stack([xyz, column(ii)]), None, type_name, "ply", ""
+    return xyz, None, type_name, "ply", ""
 
 
 def _is_open3d_cloud(obj):
@@ -854,6 +1109,9 @@ def _cloud_vertices_colors(obj):
 def _cloud_candidate(obj, cloud_flag):
     if _is_open3d_cloud(obj) or _is_trimesh_cloud(obj):
         return True
+    # point_cloud_ply is raw PLY bytes, not an (N, C) array.
+    if _ply_summary(obj) is not None:
+        return True
     shape = getattr(obj, "shape", None)
     if shape is None:
         return False
@@ -891,6 +1149,9 @@ def _cloud_read(obj, batch, flatten_all=0):
     )
     device = ""
     rgb = None
+
+    if _ply_magic(_ply_prefix(obj)):
+        return _read_ply_cloud(_ply_bytes(obj), type_name)
 
     if _is_open3d_cloud(obj) or _is_trimesh_cloud(obj):
         pts, rgb = _cloud_vertices_colors(obj)

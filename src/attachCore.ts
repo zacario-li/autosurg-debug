@@ -121,7 +121,7 @@ export interface HotAttachHooks {
   /** Show progress / refresh UI. May be a no-op in tests. */
   onStep?(step: HotAttachStep): void;
   /** Start the IDE debug session. Resolves once the IDE accepted it. */
-  attach(host: string, port: number, module: string): Promise<void>;
+  attach(host: string, port: number, module: string, pid?: number): Promise<void>;
   /** Poll `status` until ready; defaults to `pollUntilReady`. */
   waitUntilReady?(module: string, timeoutMs: number): Promise<void>;
   now?(): number;
@@ -331,7 +331,7 @@ export async function hotAttach(
   // 4. Hand the endpoint to the IDE.
   const attachStart = now();
   try {
-    await hooks.attach(host, rawPort, request.module);
+    await hooks.attach(host, rawPort, request.module, workerPid);
   } catch (error) {
     const classified = classifyAttachError(error);
     steps.push(step("attach", attachStart, false, now, classified.cause));

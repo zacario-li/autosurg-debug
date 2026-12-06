@@ -9,8 +9,27 @@ import { registerTensorView } from "./tensorView";
 import { registerPlyView } from "./plyView";
 import { LogStreamPanel } from "./logStream";
 import { EventTimeline, type SystemEvent } from "./eventTimeline";
-import { DummyDebugSessions } from "./dummyDebug";
+import { discoverActions, DummyDebugSessions } from "./dummyDebug";
 import { MonitorPanel } from "./monitorPanel";
+import { locateActionHandler } from "./actionLocate";
+import {
+  computePackageFromConfig,
+  controlPortFromConfig,
+  loadAutosurgConfig,
+} from "./configLoad";
+import {
+  DebugBoard,
+  DebugWatches,
+  readPause,
+} from "./debugBoard";
+import { formatAttachSessionName } from "./debugNames";
+import {
+  collectPythonFiles,
+  framesInText,
+  resolveFailureFrame,
+  textFromTail,
+} from "./failureFrame";
+import { PYTHON_TYPES } from "./tensorView";
 import { createLogAnalysisPanel } from "./logAnalysis";
 import {
   hotAttach,
@@ -131,6 +150,11 @@ class AutoSurgNode extends vscode.TreeItem {
         ? vscode.TreeItemCollapsibleState.Expanded
         : vscode.TreeItemCollapsibleState.None,
     );
+    // Stable ids keep a pause refresh from collapsing the tree.
+    this.id =
+      nodeKind === "replica"
+        ? `replica:${service ?? ""}:${name}`
+        : `${nodeKind}:${name}`;
 
     if (nodeKind === "category") {
       this.contextValue = "autosurg.category";
@@ -138,8 +162,8 @@ class AutoSurgNode extends vscode.TreeItem {
     }
 
     if (nodeKind === "replica") {
-      // Replica rows carry their own menu (attach / logs / stop) and are never
-      // lifecycle targets in their own right, so `restartable` is not consulted.
+      // A replica row is a debug target. Hot-Attach addresses `stereo#1`;
+      // lifecycle and log browsing stay in the system console.
       this.contextValue = "autosurg.replica";
       const alive = replica?.alive === true;
       this.iconPath = new vscode.ThemeIcon(
@@ -150,9 +174,6 @@ class AutoSurgNode extends vscode.TreeItem {
       if (replica?.generation !== undefined && replica.generation !== null) {
         details.push(`gen ${replica.generation}`);
       }
-      if (replica?.last_crash_id) {
-        details.push("crashed");
-      }
       this.baseDescription = details.join(" · ");
       this.description = this.baseDescription;
       const tooltip = new vscode.MarkdownString();
@@ -162,14 +183,12 @@ class AutoSurgNode extends vscode.TreeItem {
         tooltip.appendMarkdown(`PID: \`${replica.pid}\`\n\n`);
       }
       if (replica?.last_crash_id) {
-        // `Show Crashes` resolves the id, so the row is a jumping-off point
-        // rather than a dead end.
         tooltip.appendMarkdown(
-          `Last crash: \`${replica.last_crash_id}\` — run **AutoSurg: Show Crashes** for the bundle.\n\n`,
+          `Last crash: \`${replica.last_crash_id}\`. **Debug Latest Failure** opens that frame.\n\n`,
         );
       }
       tooltip.appendMarkdown(
-        "Hot-attach goes through the service LB, so it lands on an idle replica.\n",
+        "Hot-Attach goes through the service LB, so it lands on an idle replica. Clone for debug when the breakpoint must hit this process.\n",
       );
       this.tooltip = tooltip;
       return;
@@ -189,29 +208,6 @@ class AutoSurgNode extends vscode.TreeItem {
       details.push("restarting");
     } else {
       details.push(isRunning ? "running" : "stopped");
-    }
-    if (nodeKind === "compute") {
-      // `2/3` reads as "two alive out of three desired", which is what the
-      // LB actually reports; a crashed replica stays listed on purpose.
-      const alive =
-        runtime?.replicas?.filter((entry) => entry.alive).length ??
-        runtime?.replica_count;
-      if (alive !== undefined) {
-        details.push(
-          runtime?.max_replicas && runtime.max_replicas > 1
-            ? `${alive}/${runtime.max_replicas} replicas`
-            : `${alive} replica${alive === 1 ? "" : "s"}`,
-        );
-      }
-      if (runtime?.load_balance && runtime.load_balance !== "none") {
-        details.push(runtime.load_balance);
-      }
-      if (runtime?.auto_restart) {
-        details.push("auto-restart");
-      }
-    }
-    if (!isRestartable) {
-      details.push("not restartable");
     }
     this.baseDescription = details.join(" · ");
     this.description = this.baseDescription;
@@ -245,11 +241,9 @@ function buildTooltip(
     tooltip.appendMarkdown(`Debug port: \`${debugPort}\`\n\n`);
   }
   if (runtime) {
-    tooltip.appendMarkdown(`Runtime: \`${runtime.running ? "running" : "stopped"}\``);
-    if (runtime.addr && runtime.addr !== "-") {
-      tooltip.appendMarkdown(` · address \`${runtime.addr}\``);
-    }
-    tooltip.appendMarkdown("\n\n");
+    tooltip.appendMarkdown(
+      `Runtime: \`${runtime.running ? "running" : "stopped"}\`\n\n`,
+    );
   }
   if (runtime?.display_name && runtime.display_name !== name) {
     tooltip.appendMarkdown(`Service: \`${runtime.display_name}\`\n\n`);
@@ -271,7 +265,7 @@ class AutoSurgTreeProvider implements vscode.TreeDataProvider<AutoSurgNode> {
   private runtime = new Map<string, RuntimeItem>();
 
   constructor(
-    private readonly configPath: string,
+    readonly configPath: string,
     private readonly control: ControlClient,
   ) {}
 
@@ -295,17 +289,33 @@ class AutoSurgTreeProvider implements vscode.TreeDataProvider<AutoSurgNode> {
   timeline: { noteFor(name: string): string | undefined } | undefined;
   /** Standalone dummy workers, injected on activate (endpoint badge). */
   dummy: { badgeFor(name: string): string | undefined } | undefined;
+  /** Attach / pause marks, injected on activate. */
+  debug: DebugBoard | undefined;
+
+  /** Repaint descriptions after a debugger stop, without re-reading modules.yaml. */
+  touch(): void {
+    this.changed.fire(undefined);
+  }
 
   getTreeItem(element: AutoSurgNode): vscode.TreeItem {
-    if (element.nodeKind === "compute" || element.nodeKind === "module") {
-      const note = this.timeline?.noteFor(element.name);
+    if (element.nodeKind !== "category") {
+      const note =
+        element.nodeKind === "compute" || element.nodeKind === "module"
+          ? this.timeline?.noteFor(element.name)
+          : undefined;
       // A standalone dummy worker is invisible to ControlPlane, so the row is
       // the only place its endpoint is visible.
-      const dummy = this.dummy?.badgeFor(element.name);
-      const description =
-        [element.baseDescription, dummy, note].filter(Boolean).join(" · ");
+      const dummy =
+        element.nodeKind === "compute" ? this.dummy?.badgeFor(element.name) : undefined;
+      const attached = this.debug?.labelFor(element);
+      const description = [element.baseDescription, attached, dummy, note]
+        .filter(Boolean)
+        .join(" · ");
       if (element.description !== description) {
         element.description = description;
+      }
+      if (this.debug?.isPaused(element)) {
+        element.iconPath = new vscode.ThemeIcon("debug-stackframe");
       }
     }
     return element;
@@ -336,17 +346,13 @@ class AutoSurgTreeProvider implements vscode.TreeDataProvider<AutoSurgNode> {
     }
 
     const computes: AutoSurgNode[] = [];
-    const otherModules: AutoSurgNode[] = [];
     for (const [name, config] of Object.entries(this.config.modules)) {
-      const kind = config.kind ?? "compute";
-      const nodeKind: NodeKind = kind === "compute" ? "compute" : "module";
-      const node = new AutoSurgNode(
-        nodeKind,
-        name,
-        config,
-        this.runtime.get(name),
+      if ((config.kind ?? "compute") !== "compute") {
+        continue;
+      }
+      computes.push(
+        new AutoSurgNode("compute", name, config, this.runtime.get(name)),
       );
-      (kind === "compute" ? computes : otherModules).push(node);
     }
 
     const orchestrators = Object.entries(this.config.orchestrators).map(
@@ -367,13 +373,6 @@ class AutoSurgTreeProvider implements vscode.TreeDataProvider<AutoSurgNode> {
         undefined,
         undefined,
         orchestrators,
-      ),
-      new AutoSurgNode(
-        "category",
-        "Infrastructure",
-        undefined,
-        undefined,
-        otherModules,
       ),
     ];
   }
@@ -995,11 +994,12 @@ async function hotAttachTarget(
     control,
     { module, isOrchestrator, kind },
     {
-      attach: (host, port) =>
+      attach: (host, port, _attachedModule, pid) =>
         attachComputeDebugger(
           isOrchestrator ? "orchestrator" : module,
           host,
           port,
+          pid,
         ),
       waitUntilReady: async (module, timeoutMs) => {
         const ready = await vscode.window.withProgress(
@@ -1138,7 +1138,18 @@ async function restartAttachCompute(
       () => waitForModuleReady(control, target.name, 70_000, "compute"),
     );
 
-    await attachComputeDebugger(target.name, "localhost", port);
+    const readyStatus = await control
+      .request("status", target.name, {
+        targetKind: "compute",
+        timeoutMs: 3000,
+      })
+      .catch(() => ({}));
+    await attachComputeDebugger(
+      target.name,
+      "localhost",
+      port,
+      pidFromStatus(readyStatus),
+    );
     attachJournal.push({
       at: new Date().toISOString(),
       action: "restart",
@@ -1408,13 +1419,25 @@ async function showAttachDiagnostics(): Promise<void> {
   await vscode.window.showTextDocument(document, { preview: true });
 }
 
+function pidFromStatus(status: JsonMap): number | undefined {
+  const direct = Number(status.pid);
+  if (Number.isInteger(direct) && direct > 0) {
+    return direct;
+  }
+  const alive = asArray<JsonMap>(status.replicas).filter(
+    (replica) => replica.alive === true && Number(replica.pid) > 0,
+  );
+  return alive.length === 1 ? Number(alive[0].pid) : undefined;
+}
+
 async function attachComputeDebugger(
   name: string,
   host: string,
   port: number,
+  pid?: number,
 ): Promise<void> {
   const attached = await vscode.debug.startDebugging(undefined, {
-    name: `AutoSurg: ${name} (${port})`,
+    name: formatAttachSessionName(name, port, pid),
     type: "debugpy",
     request: "attach",
     connect: { host, port },
@@ -1589,15 +1612,310 @@ async function debugFullSystem(
   await debugAllComputes(provider, control, configPath);
 }
 
+interface FailureHint {
+  crashId?: string;
+  module?: string;
+  replica?: string;
+}
+
+interface FailureHit {
+  file: string;
+  line: number;
+  module?: string;
+  replica?: string;
+  summary: string;
+}
+
+function workspaceRoots(systemDir: string): string[] {
+  const folders =
+    vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? [];
+  return [...new Set([systemDir, path.dirname(systemDir), ...folders])];
+}
+
+function readComputePackage(configPath: string): string {
+  return computePackageFromConfig(configPath);
+}
+
+function computeSourceFile(
+  systemDir: string,
+  module: string,
+  config: ModuleConfig | undefined,
+  computePackage: string,
+): string {
+  const declared = String(config?.module_path ?? "").trim();
+  if (declared.endsWith(".py") || declared.includes("/") || declared.includes("\\")) {
+    return path.isAbsolute(declared) ? declared : path.join(systemDir, declared);
+  }
+  return path.join(systemDir, computePackage, `compute_${module}.py`);
+}
+
+async function revealBreakpoint(file: string, line: number): Promise<void> {
+  const uri = vscode.Uri.file(file);
+  const editor = await vscode.window.showTextDocument(
+    await vscode.workspace.openTextDocument(uri),
+    { preview: false },
+  );
+  const position = new vscode.Position(Math.max(0, line - 1), 0);
+  editor.selection = new vscode.Selection(position, position);
+  editor.revealRange(
+    new vscode.Range(position, position),
+    vscode.TextEditorRevealType.InCenter,
+  );
+  vscode.debug.addBreakpoints([
+    new vscode.SourceBreakpoint(
+      new vscode.Location(uri, position),
+      true,
+    ),
+  ]);
+}
+
+function findDebugNode(
+  provider: AutoSurgTreeProvider,
+  module?: string,
+  replica?: string,
+): AutoSurgNode | undefined {
+  const nodes = provider
+    .getChildren()
+    .flatMap((category) => category.children);
+  if (replica && replica.includes("#")) {
+    for (const node of nodes) {
+      if (node.nodeKind !== "compute") {
+        continue;
+      }
+      const child = provider.getChildren(node).find((row) => row.name === replica);
+      if (child) {
+        return child;
+      }
+    }
+  }
+  if (!module) {
+    return undefined;
+  }
+  return nodes.find(
+    (node) =>
+      node.name === module &&
+      (node.nodeKind === "compute" || node.nodeKind === "orchestrator"),
+  );
+}
+
+async function locateFailure(
+  control: ControlClient,
+  roots: string[],
+  hint: FailureHint,
+): Promise<FailureHit | undefined> {
+  const files = collectPythonFiles(roots);
+  const resolveText = (text: string): { file: string; line: number } | undefined =>
+    resolveFailureFrame(framesInText(text), roots, fs.existsSync, files);
+
+  let crashId = hint.crashId?.trim() ?? "";
+  let hinted: JsonMap | undefined;
+  if (!crashId) {
+    const history = await control.request("crashes", hint.module, {
+      limit: 5,
+      timeoutMs: 15000,
+    });
+    if (history.status === "error") {
+      throw new Error(String(history.message ?? "crash history failed"));
+    }
+    hinted = asArray<JsonMap>(history.crashes)[0];
+    crashId = String(hinted?.crash_id ?? "");
+  }
+  if (crashId) {
+    const reply = await control.request("crash-get", undefined, {
+      crashId,
+      timeoutMs: 15000,
+    });
+    const crash = (reply.status === "error" ? hinted : reply.crash ?? hinted) as
+      | JsonMap
+      | undefined;
+    const text = [
+      textFromTail(crash?.stderr_tail),
+      textFromTail(crash?.stdout_tail),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const resolved = resolveText(text);
+    if (resolved && crash) {
+      return {
+        ...resolved,
+        module: String(crash.module ?? hint.module ?? "") || undefined,
+        replica: String(crash.worker_key ?? hint.replica ?? "") || undefined,
+        summary: String(crash.reason ?? "crash"),
+      };
+    }
+  }
+
+  const logs = await control.request("logs", hint.module, {
+    level: "ERROR,CRITICAL",
+    tail: 40,
+    timeoutMs: 20000,
+    targetKind: hint.module ? "module" : undefined,
+    replica: hint.replica,
+  });
+  if (logs.status === "error") {
+    throw new Error(String(logs.message ?? "log query failed"));
+  }
+  for (const entry of asArray<JsonMap>(logs.entries)) {
+    const exception = (entry.exception ?? {}) as JsonMap;
+    const text = [
+      textFromTail(exception.stack),
+      String(exception.value ?? ""),
+      String(entry.message ?? ""),
+    ].join("\n");
+    const resolved = resolveText(text);
+    if (!resolved) {
+      continue;
+    }
+    const replica = String(entry.replica ?? hint.replica ?? "");
+    return {
+      ...resolved,
+      module: String(entry.module ?? hint.module ?? "") || undefined,
+      replica: replica.includes("#") ? replica : hint.replica,
+      summary: String(entry.message ?? exception.value ?? "error").slice(0, 160),
+    };
+  }
+  return undefined;
+}
+
+async function debugFailure(
+  control: ControlClient,
+  provider: AutoSurgTreeProvider,
+  hint: FailureHint,
+): Promise<void> {
+  const hit = await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: "Reading the latest failure",
+      cancellable: false,
+    },
+    () => locateFailure(control, workspaceRoots(control.systemDir), hint),
+  );
+  if (!hit) {
+    void vscode.window.showWarningMessage(
+      "No source frame in the latest crash or error log. The system console has the filtered log and the analysis report.",
+    );
+    return;
+  }
+  await revealBreakpoint(hit.file, hit.line);
+  await provider.refresh();
+  const node = findDebugNode(provider, hit.module, hit.replica);
+  const restartTarget =
+    node?.nodeKind === "compute"
+      ? node
+      : node?.nodeKind === "replica"
+        ? findDebugNode(provider, node.service)
+        : undefined;
+  const where = `${vscode.workspace.asRelativePath(hit.file)}:${hit.line}`;
+  const buttons: string[] = [];
+  if (node) {
+    buttons.push("Hot-Attach");
+  }
+  if (restartTarget) {
+    buttons.push("Restart-Attach");
+  }
+  const detail = `Breakpoint at ${where}${hit.summary ? ` — ${hit.summary}` : ""}.`;
+  const picked = buttons.length
+    ? await vscode.window.showInformationMessage(detail, ...buttons)
+    : undefined;
+  if (!buttons.length) {
+    void vscode.window.showInformationMessage(
+      `${detail} No matching debug target is in the tree.`,
+    );
+    return;
+  }
+  if (!picked || !node) {
+    return;
+  }
+  await debugNode(
+    picked === "Restart-Attach" && restartTarget ? restartTarget : node,
+    provider,
+    control,
+    provider.configPath,
+    picked === "Restart-Attach" ? "restart" : "hot",
+  );
+}
+
+async function breakOnAction(
+  node: AutoSurgNode | undefined,
+  provider: AutoSurgTreeProvider,
+  control: ControlClient,
+): Promise<void> {
+  let target = node;
+  if (!target || (target.nodeKind !== "compute" && target.nodeKind !== "replica")) {
+    target = await provider.pickDebuggable(["compute"]);
+  }
+  if (!target) {
+    return;
+  }
+  const service = target.nodeKind === "replica" ? target.service ?? target.name : target.name;
+  const configPath = provider.configPath;
+  const systemDir = path.dirname(path.dirname(configPath));
+  const computePackage = readComputePackage(configPath);
+  const sourceFile = computeSourceFile(
+    systemDir,
+    service,
+    target.config as ModuleConfig | undefined,
+    computePackage,
+  );
+  let source: string;
+  try {
+    source = await fs.promises.readFile(sourceFile, "utf8");
+  } catch {
+    void vscode.window.showErrorMessage(
+      `Could not read ${sourceFile} to place a breakpoint.`,
+    );
+    return;
+  }
+  const actions = await discoverActions(systemDir, service, computePackage);
+  const picked = await vscode.window.showQuickPick(
+    [
+      ...actions.map((action) => ({ label: action })),
+      { label: "$(pencil) Other action…", action: "" },
+    ],
+    { placeHolder: `Break on which ${service} action?` },
+  );
+  if (!picked) {
+    return;
+  }
+  let action = picked.label.startsWith("$(pencil)") ? "" : picked.label;
+  if (!action) {
+    action =
+      (
+        await vscode.window.showInputBox({
+          prompt: `Action name in ${path.basename(sourceFile)}`,
+          ignoreFocusOut: true,
+        })
+      )?.trim() ?? "";
+  }
+  if (!action) {
+    return;
+  }
+  const located = locateActionHandler(source, action);
+  if (!located) {
+    void vscode.window.showErrorMessage(
+      `No _handle_${action} or action == "${action}" in ${path.basename(sourceFile)}.`,
+    );
+    return;
+  }
+  await revealBreakpoint(sourceFile, located.line);
+  const attach = await vscode.window.showInformationMessage(
+    `Breakpoint on ${service}.${action} (${path.basename(sourceFile)}:${located.line}).`,
+    "Hot-Attach",
+  );
+  if (attach === "Hot-Attach") {
+    await debugNode(target, provider, control, configPath, "hot");
+  }
+}
+
 /**
- * A crash is the one event worth interrupting for, and the relay already ships
- * the fields that answer "what died and why" - so the notification says that,
- * and the buttons go straight to the bundle and the module log instead of
- * sending the user to find a directory on another host.
+ * A crash is the one event worth interrupting for. The toast names what died,
+ * and the button opens the traceback frame and offers Hot-Attach. The console
+ * remains the place to read the log.
  */
 async function notifyCrash(
   event: SystemEvent,
   control: ControlClient,
+  provider: AutoSurgTreeProvider,
   seen: Set<string>,
 ): Promise<void> {
   const key = event.crashId || `${event.module}:${Math.round(event.ts)}`;
@@ -1623,34 +1941,19 @@ async function notifyCrash(
   const detail = event.stderrLastLine ? ` Last stderr: ${event.stderrLastLine}` : "";
   const picked = await vscode.window.showWarningMessage(
     `AutoSurg ${who} crashed - ${why}.${detail}`,
-    "Open Crash Bundle",
-    "Show Module Logs",
+    "Debug This Frame",
     "Copy Summary",
   );
-  if (picked === "Open Crash Bundle") {
-    if (event.crashId) {
-      await openCrashBundle(control, event.crashId, {
-        crash_id: event.crashId,
-        module: event.module,
-        worker_key: event.workerKey,
-        reason: event.reason,
-        exit_code: event.exitCode,
-        signal_name: event.signalName,
-        oom: event.oom,
-        stderr_tail: event.stderrLastLine,
-        ts: new Date(event.ts * 1000).toISOString(),
-      });
-    } else {
-      // Pre-`crash_id` relays: the history command still finds the bundle.
-      await showCrashHistory(control, undefined).catch(() => undefined);
-    }
-  } else if (picked === "Show Module Logs") {
-    await showModuleLogs(
-      control,
-      undefined,
-      undefined,
-      event.module ?? "",
-    ).catch(() => undefined);
+  if (picked === "Debug This Frame") {
+    await debugFailure(control, provider, {
+      crashId: event.crashId,
+      module: event.module,
+      replica: event.workerKey,
+    }).catch((error) =>
+      vscode.window.showErrorMessage(
+        `AutoSurg could not open the crash frame: ${String(error)}`,
+      ),
+    );
   } else if (picked === "Copy Summary") {
     await copyText(
       `${who} crashed: ${why}${detail} crash_id=${event.crashId ?? "-"}`,
@@ -2129,13 +2432,11 @@ function findAvailablePort(start: number): Promise<number> {
 }
 
 async function loadConfig(configPath: string): Promise<AutoSurgConfig> {
-  const text = await fs.promises.readFile(configPath, "utf8");
-  const document = parseDocument(text, { uniqueKeys: false });
-  const raw = (document.toJS() ?? {}) as JsonMap;
+  const loaded = loadAutosurgConfig(configPath);
   return {
-    modules: asRecord<ModuleConfig>(raw.modules),
-    orchestrators: asRecord<JsonMap>(raw.orchestrators),
-    pathPresets: asRecord<string[]>(raw.path_presets),
+    modules: loaded.modules as Record<string, ModuleConfig>,
+    orchestrators: loaded.orchestrators,
+    pathPresets: loaded.pathPresets,
   };
 }
 
@@ -2192,16 +2493,7 @@ async function resolveConfigPath(): Promise<string | undefined> {
 }
 
 function readControlPort(configPath: string): number {
-  try {
-    const text = fs.readFileSync(configPath, "utf8");
-    const raw = (parseDocument(text, { uniqueKeys: false }).toJS() ??
-      {}) as JsonMap;
-    const modules = asRecord<ModuleConfig>(raw.modules);
-    const port = Number(modules.control_plane?.client_port);
-    return Number.isInteger(port) && port > 0 ? port : 5560;
-  } catch {
-    return 5560;
-  }
+  return controlPortFromConfig(configPath);
 }
 
 function refreshDummyContext(sessions: DummyDebugSessions): void {
@@ -2276,6 +2568,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const control = new ControlClient(configPath, readControlPort(configPath));
   const provider = new AutoSurgTreeProvider(configPath, control);
+  const debugBoard = new DebugBoard();
+  const debugWatches = new DebugWatches(context);
+  provider.debug = debugBoard;
+  context.subscriptions.push(
+    debugBoard,
+    debugWatches,
+    debugBoard.onDidChange(() => provider.touch()),
+  );
   let monitorSink: MonitorPanel | undefined;
   const timeline = new EventTimeline();
   // One notification per crash id: the relay can deliver the same event twice
@@ -2286,7 +2586,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     provider.refresh();
     monitorSink?.handleEvent(event);
     if (event.event === "module:crashed") {
-      void notifyCrash(event, control, alertedCrashes).catch((error) =>
+      void notifyCrash(event, control, provider, alertedCrashes).catch((error) =>
         console.error("AutoSurg crash notification failed", error),
       );
     }
@@ -2313,6 +2613,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ...(debugApi.activeDebugSession ? [debugApi.activeDebugSession] : []),
   ]) {
     activeDebugSessions.set(session.id, session.name);
+    debugBoard.noteSession(session);
   }
   const webuiOverride = vscode.workspace
     .getConfiguration("autosurg")
@@ -2362,12 +2663,51 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     dummySessions,
     vscode.debug.onDidStartDebugSession((session) => {
       activeDebugSessions.set(session.id, session.name);
+      debugBoard.noteSession(session);
     }),
     vscode.debug.onDidTerminateDebugSession((session) => {
       activeDebugSessions.delete(session.id);
+      debugBoard.forgetSession(session.id);
       refreshDummyContext(dummySessions);
     }),
+    ...[...PYTHON_TYPES].map((type) =>
+      vscode.debug.registerDebugAdapterTrackerFactory(type, {
+        createDebugAdapterTracker(session) {
+          return {
+            onDidSendMessage(message: {
+              type?: string;
+              event?: string;
+              body?: { threadId?: number };
+            }) {
+              if (message?.type !== "event") {
+                return;
+              }
+              if (message.event === "continued") {
+                debugBoard.clearPause(session.id);
+                return;
+              }
+              if (message.event !== "stopped" || typeof message.body?.threadId !== "number") {
+                return;
+              }
+              debugBoard.noteSession(session);
+              const threadId = message.body.threadId;
+              void readPause(session, threadId)
+                .then(async (mark) => {
+                  debugBoard.notePause(session.id, mark);
+                  if (typeof mark.frameId === "number") {
+                    await debugWatches.capture(session, mark.frameId);
+                  }
+                })
+                .catch((error) =>
+                  console.error("AutoSurg pause inspect failed", error),
+                );
+            },
+          };
+        },
+      }),
+    ),
     vscode.window.registerTreeDataProvider("autosurg.modules", provider),
+    vscode.window.registerTreeDataProvider("autosurg.watches", debugWatches),
     vscode.commands.registerCommand("autosurg.refresh", () => provider.refresh()),
     vscode.commands.registerCommand("autosurg.attachDiagnostics", () =>
       showAttachDiagnostics(),
@@ -2382,7 +2722,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       monitorPanel.show(),
     ),
     vscode.commands.registerCommand("autosurg.watch", () =>
-      void monitorPanel.promptAdd(),
+      void debugWatches.promptAdd(),
+    ),
+    vscode.commands.registerCommand(
+      "autosurg.watch.remove",
+      (item?: { entry?: { id: number } }) => void debugWatches.remove(item),
     ),
     // Crash / log triage straight from the running system: these work on a
     // remote main.py where system/log/ is not mounted in the IDE.
@@ -2473,6 +2817,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ),
       ),
     ),
+    vscode.commands.registerCommand("autosurg.debugLatestFailure", () =>
+      debugFailure(control, provider, {}).catch((error) =>
+        vscode.window.showErrorMessage(
+          `AutoSurg Debug Latest Failure failed: ${String(error)}`,
+        ),
+      ),
+    ),
+    vscode.commands.registerCommand(
+      "autosurg.breakOnAction",
+      (node?: AutoSurgNode) =>
+        breakOnAction(node, provider, control).catch((error) =>
+          vscode.window.showErrorMessage(
+            `AutoSurg Break on Action failed: ${String(error)}`,
+          ),
+        ),
+    ),
     vscode.commands.registerCommand(
       "autosurg.debugDummy",
       dummyCommand("dummy-attach", (node) => dummySessions.start(node?.name)),
@@ -2496,13 +2856,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
   );
 
-  const watcher = vscode.workspace.createFileSystemWatcher(configPath);
+  // modules.yaml is a pointer. Computes live in application.yaml and ingress
+  // in system.yaml, so a change to either fragment has to repaint the tree.
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(path.dirname(configPath), "*.yaml"),
+  );
+  const onConfigChange = () => {
+    void diagnostics.validate();
+    void provider.refresh();
+  };
   context.subscriptions.push(
     watcher,
-    watcher.onDidChange(() => {
-      void diagnostics.validate();
-      void provider.refresh();
-    }),
+    watcher.onDidChange(onConfigChange),
+    watcher.onDidCreate(onConfigChange),
+    watcher.onDidDelete(onConfigChange),
   );
 
   await diagnostics.validate();
